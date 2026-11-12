@@ -94,6 +94,7 @@ Thumbs.db
 
 # CityStreet large dataset archives
 
-CityStreet/CityStreet_zip/.z01
-CityStreet/CityStreet_zip/.z02
+CityStreet/CityStreet_zip/CityStreet.z01
+CityStreet/CityStreet_zip/CityStreet.z02
 CityStreet/CityStreet_zip/*.zip
+
