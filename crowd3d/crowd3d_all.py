@@ -439,6 +439,8 @@ def boxes_to_ground(cam: Camera, boxes: np.ndarray, mode: str = "head", head_h: 
     cx = (boxes[:, 0] + boxes[:, 2]) / 2
     if mode == "feet":
         uv, z = np.column_stack([cx, boxes[:, 3]]), 0.0
+    elif mode == "mid":
+        uv, z = np.column_stack([cx, (boxes[:, 1] + boxes[:, 3]) / 2]), head_h / 2
     else:
         uv, z = np.column_stack([cx, boxes[:, 1]]), head_h
     pts, ok = cam.backproject_ground(uv, z)
@@ -476,6 +478,56 @@ def fuse_views(per_view: Dict[str, Tuple[np.ndarray, np.ndarray]], radius: float
     idx = np.flatnonzero(alive)
     nv = np.array([bin(int(M[i])).count("1") for i in idx])
     return C[idx], nv, np.array([np.mean(S[i]) for i in idx])
+
+
+def fuse_views_global(per_view: Dict[str, Tuple[np.ndarray, np.ndarray]], radius: float = 1.0):
+    """One-to-one cross-camera association with an optimal (Hungarian) assignment per camera step.
+
+    Views are folded in one at a time: each new view is matched to the running clusters with
+    linear_sum_assignment (distance gated at `radius`; a detection can join at most one cluster and a
+    cluster takes at most one detection per view). Unmatched detections start new clusters. Because the
+    result depends on the view order, every order is tried and the one with the fewest clusters (most
+    merges), then the smallest total matched distance, is kept. This uses no labels. It is optimal for each
+    camera pair step, not a joint optimum over all cameras. Same return values as fuse_views.
+    """
+    from itertools import permutations
+    names = [v for v in per_view if len(per_view[v][0])]
+    if not names:
+        return np.zeros((0, 2)), np.zeros(0, int), np.zeros(0)
+
+    def run(order):
+        C = W = S = None
+        nv = None
+        total = 0.0
+        for v in order:
+            xy, sc = np.asarray(per_view[v][0], float).reshape(-1, 2), np.asarray(per_view[v][1], float)
+            if C is None:
+                C, W, S, nv = xy.copy(), sc.copy(), sc.copy(), np.ones(len(xy), int)
+                continue
+            D = np.hypot(C[:, None, 0] - xy[None, :, 0], C[:, None, 1] - xy[None, :, 1])
+            r, q = linear_sum_assignment(np.where(D > radius, 1e6, D))
+            used = np.zeros(len(xy), bool)
+            for i, j in zip(r, q):
+                if D[i, j] > radius:
+                    continue
+                C[i] = (C[i] * W[i] + xy[j] * sc[j]) / (W[i] + sc[j])
+                S[i] = S[i] + sc[j]
+                W[i] += sc[j]
+                nv[i] += 1
+                total += D[i, j]
+                used[j] = True
+            C = np.concatenate([C, xy[~used]])
+            W = np.concatenate([W, sc[~used]])
+            S = np.concatenate([S, sc[~used]])
+            nv = np.concatenate([nv, np.ones(int((~used).sum()), int)])
+        return (len(C), total), C, nv, S / nv
+
+    best = None
+    for order in permutations(names):
+        key, C, nv, sm = run(order)
+        if best is None or key < best[0]:
+            best = (key, C, nv, sm)
+    return best[1], best[2], best[3]
 
 
 H_MIN = 1.3

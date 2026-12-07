@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import itertools
 import json
 import os
 import sys
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import cv2
 import matplotlib
@@ -32,9 +33,15 @@ from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from crowd3d.crowd3d_all import (
-    CityStreetData, PersonDetector, YoloConfig, boxes_to_ground, fuse_views, match_boxes_to_points,
+    CityStreetData, PersonDetector, YoloConfig, boxes_to_ground, fuse_views, fuse_views_global, match_boxes_to_points,
     fuse_pixels, groundplane_px_to_world_m, refine_camera, GroundGrid, ground_density,
 )
+
+try:
+    from geometry_cov import ground_covariance, fuse_views_covariance
+    _COV_AVAILABLE = True
+except ImportError:
+    _COV_AVAILABLE = False
 
 DATA_ROOT = "CityStreet"
 OUT_DIR = "eval_outputs"
@@ -864,6 +871,956 @@ def compare_strategies(ds, base, frames, L, use_cache):
     write_csv(os.path.join(OUT_DIR, "strategy_comparison.csv"), ["strategy", "conf", "precision", "recall", "f1", "recall_under_60px", "sec_per_view"], rows)
 
 
+# ======================= COUNTING-ACCURACY EXPERIMENTS (--count-exp) =======================
+# Objective everywhere: ground-plane count MAE (|predicted count - GT count| per frame, same GT-region crop as the
+# rest of this script). Every choice is made on TUNE frames only; TEST frames are only ever evaluated for reporting.
+COUNT_MVS = (1, 2, 3)
+FUSE_RADII = (0.5, 0.75, 1.0, 1.5)
+PROJECTIONS = ("head", "mid", "feet")
+
+
+@dataclass(frozen=True)
+class CountCfg:
+    thr: tuple                      # confidence threshold per camera, in ds.cameras order
+    proj: str = "head"              # head | mid | feet (ignored by fusion="tri", which uses the box top pixel)
+    fusion: str = "greedy"          # greedy (fuse_views) | global (fuse_views_global) | tri (fuse_pixels)
+    radius: float = FUSE_RADIUS     # metres (greedy/global) or triangulation tolerance (tri)
+    on: tuple = (1, 1, 1)           # 1 = this camera contributes detections
+
+    def describe(self, names):
+        thr = "/".join(f"{n}:{t:.2f}" if o else f"{n}:off" for n, t, o in zip(names, self.thr, self.on))
+        return f"proj={self.proj} fusion={self.fusion} r={self.radius} thr[{thr}]"
+
+
+def build_proj_cache(ds, dets, frames):
+    """Project every cached box (conf >= SWEEP_MIN) once per frame/view/projection, so a threshold change is only a mask."""
+    pc = {}
+    for fid in frames:
+        for v, cam in ds.cameras.items():
+            b, s = dets[(fid, v)]
+            for m in PROJECTIONS:
+                xy, ok = boxes_to_ground(cam, b, m, HEAD_H)
+                pc[(fid, v, m)] = (xy, ok, s)
+            pc[(fid, v, "tri")] = (box_top_pixels(b), np.ones(len(b), bool), s)
+    return pc
+
+
+def build_cov_cache(ds, dets, frames):
+    """Cache per-box ground positions + covariance ellipses. Requires geometry_cov."""
+    if not _COV_AVAILABLE:
+        return {}
+    cc = {}
+    for fid in frames:
+        for v, cam in ds.cameras.items():
+            b, s = dets[(fid, v)]
+            xy, Sigma, valid = ground_covariance(cam, b, Z0=HEAD_H)
+            cc[(fid, v)] = (xy, Sigma, s, valid)
+    return cc
+
+
+def fused_points(ds, pc, fid, cfg, reg, memo):
+    key = (fid, cfg)
+    if key in memo:
+        return memo[key]
+    act = [(v, t) for v, t, o in zip(ds.cameras, cfg.thr, cfg.on) if o]
+    if cfg.fusion == "tri":
+        uvs, scs = {}, {}
+        for v, t in act:
+            uv, _, s = pc[(fid, v, "tri")]
+            sel = s >= t
+            uvs[v], scs[v] = uv[sel], s[sel]
+        fused, nv, _, _ = fuse_pixels({v: ds.cameras[v] for v, _ in act}, uvs, scs, cfg.radius)
+    elif cfg.fusion == "cov":
+        thr_dict = {v: t for v, t in act}
+        return fused_points_cov(ds, pc["cov_cache"], fid, thr_dict, reg, memo)
+    else:
+        per = {}
+        for v, t in act:
+            xy, ok, s = pc[(fid, v, cfg.proj)]
+            sel = (s >= t) & ok
+            per[v] = (xy[sel], s[sel])
+        fused, nv, _ = (fuse_views_global if cfg.fusion == "global" else fuse_views)(per, cfg.radius)
+    keep = in_region(fused, reg)
+    memo[key] = (fused[keep], nv[keep])
+    return memo[key]
+
+
+def fused_points_cov(ds, cc, fid, thr_dict, reg, memo):
+    """Like fused_points but uses Mahalanobis-gated precision-weighted fusion."""
+    key = ("cov", fid, tuple(sorted(thr_dict.items())))
+    if key in memo:
+        return memo[key]
+    per = {}
+    for v in ds.cameras:
+        if v not in thr_dict or thr_dict[v] is None:
+            continue
+        xy, Sigma, s, valid = cc[(fid, v)]
+        sel = (s >= thr_dict[v]) & valid
+        per[v] = (xy[sel], Sigma[sel], s[sel], np.ones(sel.sum(), bool))
+    if not per:
+        memo[key] = (np.zeros((0, 2)), np.zeros(0, int))
+        return memo[key]
+    fused, nv, _ = fuse_views_covariance(per)
+    keep = in_region(fused, reg)
+    memo[key] = (fused[keep], nv[keep])
+    return memo[key]
+
+
+def eval_counts(ds, pc, frames, cfg, mv, reg, memo):
+    rows = []
+    for fid in frames:
+        gt = ds.gt_points(fid)
+        if not len(gt):
+            continue
+        fused, nv = fused_points(ds, pc, fid, cfg, reg, memo)
+        pred = fused[nv >= mv]
+        mg, _, _ = match_idx(pred, gt[:, :2], MATCH_RADIUS)
+        rows.append((fid, len(gt), len(pred), len(mg), len(pred) - len(mg), len(gt) - len(mg)))
+    return rows
+
+
+def summarize(rows):
+    a = np.array(rows, float).reshape(-1, 6)
+    if not len(a):
+        return dict(n=0, mae=np.nan, mae_se=np.nan, rmse=np.nan, bias=np.nan, precision=np.nan, recall=np.nan, f1=np.nan)
+    err = a[:, 2] - a[:, 1]
+    p, r, f1 = prf(a[:, 3].sum(), a[:, 4].sum(), a[:, 5].sum())
+    ae = np.abs(err)
+    return dict(n=len(a), mae=float(ae.mean()), mae_se=float(ae.std(ddof=1) / np.sqrt(len(a))) if len(a) > 1 else float("nan"),
+                rmse=float(np.sqrt(np.mean(err ** 2))), bias=float(err.mean()), precision=p, recall=r, f1=f1)
+
+
+def best_over_mv(ds, pc, tune, cfg, reg, memo, log=None, tag=""):
+    """Evaluate cfg on TUNE frames at each min_views; return (mv, metrics) with the lowest tune MAE (ties: higher F1, lower mv)."""
+    best = None
+    for mv in COUNT_MVS:
+        if mv > sum(cfg.on):
+            continue
+        m = summarize(eval_counts(ds, pc, tune, cfg, mv, reg, memo))
+        if log is not None:
+            log.append(dict(tag=tag, min_views=mv, thr="/".join(f"{t:.2f}" for t in cfg.thr), **m))
+        key = (m["mae"], -m["f1"], mv)
+        if best is None or key < best[0]:
+            best = (key, mv, m)
+    return best[1], best[2]
+
+
+def tune_common(ds, pc, tune, base, reg, memo, log=None, tag=""):
+    best = None
+    for t in THRESHOLDS:
+        cfg = replace(base, thr=(t,) * len(base.thr))
+        mv, m = best_over_mv(ds, pc, tune, cfg, reg, memo, log, tag)
+        key = (m["mae"], -m["f1"], t)
+        if best is None or key < best[0]:
+            best = (key, cfg, mv, m)
+    return best[1], best[2], best[3]
+
+
+def tune_per_view(ds, pc, tune, start, reg, memo, passes=3, log=None, tag=""):
+    """Coordinate descent over per-camera thresholds (not an exhaustive grid): accept a change only if tune MAE (then F1) strictly improves."""
+    cfg = start
+    mv, m = best_over_mv(ds, pc, tune, cfg, reg, memo)
+    cur = (m["mae"], -m["f1"])
+    for _ in range(passes):
+        moved = False
+        for i in range(len(cfg.thr)):
+            if not cfg.on[i]:
+                continue
+            pick = None
+            for t in THRESHOLDS:
+                if t == cfg.thr[i]:
+                    continue
+                cand = replace(cfg, thr=tuple(t if k == i else x for k, x in enumerate(cfg.thr)))
+                mv2, m2 = best_over_mv(ds, pc, tune, cand, reg, memo, log, tag)
+                key = (m2["mae"], -m2["f1"])
+                if key < (pick[0] if pick else cur):
+                    pick = (key, cand, mv2, m2)
+            if pick:
+                cur, cfg, mv, m = pick[0], pick[1], pick[2], pick[3]
+                moved = True
+        if not moved:
+            break
+    return cfg, mv, m
+
+
+def run_count_experiments(ds, dets, tune, test, base_conf, out_dir):
+    assert tune and test, "need both tune and test frames"
+    assert not (set(tune) & set(test)), f"tune/test frames overlap: {sorted(set(tune) & set(test))}"
+    os.makedirs(out_dir, exist_ok=True)
+    names = list(ds.cameras)
+    reg = gt_region(ds)
+    pc = build_proj_cache(ds, dets, tune + test)
+    memo, recs, perframe, sweep_log, lines = {}, [], [], [], []
+
+    def say(s=""):
+        print(s)
+        lines.append(s)
+
+    def record(exp, name, cfg, mv):
+        for split, fr in (("tune", tune), ("test", test)):
+            rows = eval_counts(ds, pc, fr, cfg, mv, reg, memo)
+            m = summarize(rows)
+            recs.append(dict(exp=exp, name=name, split=split, min_views=mv, config=cfg.describe(names), **m))
+            perframe.extend([exp, name, split, mv, *r, r[2] - r[1]] for r in rows)
+
+    def key_of(m):
+        return (m["mae"], -m["f1"])
+
+    say(f"COUNTING EXPERIMENTS | tune frames {tune} | test frames {test} (held out: never used to select anything)")
+    say(f"camera distortion model: {next(iter(ds.cameras.values())).dist_model} (calibration fixed) | match radius {MATCH_RADIUS} m | GT-region crop as in the rest of this script")
+    say("selection rule everywhere: lowest tune MAE, ties -> higher tune F1; min_views in {1,2,3} is tuned together with the thresholds")
+
+    # E0 baseline: existing behaviour (image-space-F1 confidence, head projection, greedy fusion 1.0 m)
+    cfg0 = CountCfg((base_conf,) * 3)
+    for mv in (1, 2):
+        record("E0 baseline", f"baseline conf={base_conf} min_views={mv}", cfg0, mv)
+
+    # E1 confidence thresholds (head, greedy 1.0 m)
+    base1 = CountCfg((base_conf,) * 3, "head", "greedy", FUSE_RADIUS)
+    cfg_c, mv_c, m_c = tune_common(ds, pc, tune, base1, reg, memo, sweep_log, "E1 common")
+    record("E1 confidence", f"common thr={cfg_c.thr[0]:.2f} mv={mv_c}", cfg_c, mv_c)
+    cfg_pv, mv_pv, m_pv = tune_per_view(ds, pc, tune, cfg_c, reg, memo)
+    record("E1 confidence", f"per-view thr mv={mv_pv}", cfg_pv, mv_pv)
+
+    # E2 projection (greedy 1.0 m): (a) at the E1 threshold, (b) threshold re-tuned for each projection
+    best2 = None
+    for pr in PROJECTIONS:
+        record("E2 projection", f"{pr} @E1 thr={cfg_c.thr[0]:.2f} mv={mv_c}", replace(cfg_c, proj=pr), mv_c)
+        c, mv, m = tune_common(ds, pc, tune, replace(base1, proj=pr), reg, memo)
+        record("E2 projection", f"{pr} re-tuned thr={c.thr[0]:.2f} mv={mv}", c, mv)
+        if best2 is None or key_of(m) < key_of(best2[2]):
+            best2 = (c, mv, m)
+    cfg_p, mv_p, m_p = best2
+
+    # E3 fusion (projection from E2; each variant gets its own re-tuned common threshold)
+    best3 = (cfg_p, mv_p, m_p)
+    variants = [("greedy", r) for r in FUSE_RADII] + [("global", r) for r in FUSE_RADII] + [("tri", ASSOC_TOL)]
+    for fu, r in variants:
+        c, mv, m = tune_common(ds, pc, tune, replace(cfg_p, fusion=fu, radius=r), reg, memo)
+        record("E3 fusion", f"{fu} r={r} thr={c.thr[0]:.2f} mv={mv}", c, mv)
+        if key_of(m) < key_of(best3[2]):
+            best3 = (c, mv, m)
+    cfg_f, mv_f, m_f = best3
+
+    # E4 camera-specific (fusion/projection from E3): per-view thresholds, camera subsets, both
+    cands = [("E3 winner", cfg_f, mv_f, m_f)]
+    c, mv, m = tune_per_view(ds, pc, tune, cfg_f, reg, memo)
+    record("E4 camera-specific", f"per-view thr mv={mv}", c, mv)
+    cands.append(("per-view thr", c, mv, m))
+    best_sub = None
+    for mask in range(1, 8):
+        on = tuple((mask >> i) & 1 for i in range(3))
+        if on == (1, 1, 1):
+            continue
+        c, mv, m = tune_common(ds, pc, tune, replace(cfg_f, on=on), reg, memo)
+        lbl = "+".join(n for n, o in zip(names, on) if o)
+        record("E4 camera-specific", f"cameras {lbl} thr={c.thr[0]:.2f} mv={mv}", c, mv)
+        if best_sub is None or key_of(m) < key_of(best_sub[2]):
+            best_sub = (c, mv, m)
+    cands.append(("best camera subset", *best_sub))
+    c, mv, m = tune_per_view(ds, pc, tune, best_sub[0], reg, memo)
+    record("E4 camera-specific", f"best subset + per-view thr mv={mv}", c, mv)
+    cands.append(("subset + per-view thr", c, mv, m))
+    final_name, cfg_final, mv_final, m_final = min(cands, key=lambda x: key_of(x[3]))
+    record("FINAL (selected on tune)", f"{final_name} mv={mv_final}", cfg_final, mv_final)
+
+    # ------------- report -------------
+    hdr = f"{'experiment':26s} {'configuration':44s} {'split':5s} mv |    MAE (se)   RMSE   Bias |  Prec   Rec    F1"
+    say("\n" + hdr)
+    last = None
+    for r in recs:
+        if last and r["exp"] != last:
+            say()
+        last = r["exp"]
+        say(f"{r['exp']:26s} {r['name']:44s} {r['split']:5s} {r['min_views']:2d} | {r['mae']:6.2f} ({r['mae_se']:4.2f}) {r['rmse']:6.2f} {r['bias']:+6.2f} | "
+            f"{r['precision']:.3f} {r['recall']:.3f} {r['f1']:.3f}")
+    base_rows = eval_counts(ds, pc, test, cfg0, 1, reg, memo)
+    fin_rows = eval_counts(ds, pc, test, cfg_final, mv_final, reg, memo)
+    d = np.array([abs(b[2] - b[1]) - abs(f[2] - f[1]) for b, f in zip(base_rows, fin_rows)], float)
+    say(f"\nSELECTED ON TUNE FRAMES: {final_name}: {cfg_final.describe(names)}, min_views={mv_final}")
+    fm, bm = summarize(fin_rows), summarize(base_rows)
+    say(f"HELD-OUT TEST: MAE {fm['mae']:.2f} (se {fm['mae_se']:.2f}) RMSE {fm['rmse']:.2f} bias {fm['bias']:+.2f} | P {fm['precision']:.3f} R {fm['recall']:.3f} F1 {fm['f1']:.3f}")
+    say(f"baseline (min_views=1) on the same test frames: MAE {bm['mae']:.2f}; paired per-frame MAE improvement {d.mean():+.2f} "
+        f"(se {d.std(ddof=1) / np.sqrt(len(d)) if len(d) > 1 else float('nan'):.2f}, {len(d)} test frames)")
+    say("test rows above are descriptive only; the configuration to trust is the tune-selected one, because choosing by test MAE would be optimising on test.")
+
+    # ------------- files -------------
+    write_csv(os.path.join(out_dir, "count_exp_summary.csv"),
+              ["experiment", "name", "split", "min_views", "n_frames", "mae", "mae_se", "rmse", "bias", "precision", "recall", "f1", "config"],
+              [[r["exp"], r["name"], r["split"], r["min_views"], r["n"], r["mae"], r["mae_se"], r["rmse"], r["bias"], r["precision"], r["recall"], r["f1"], r["config"]] for r in recs])
+    write_csv(os.path.join(out_dir, "count_exp_per_frame.csv"),
+              ["experiment", "name", "split", "min_views", "frame", "gt_count", "pred_count", "tp", "fp", "fn", "error"], perframe)
+    write_csv(os.path.join(out_dir, "count_exp_conf_sweep_tune.csv"),
+              ["sweep", "conf", "min_views", "n_frames", "mae", "rmse", "bias", "precision", "recall", "f1"],
+              [[r["tag"], r["thr"], r["min_views"], r["n"], r["mae"], r["rmse"], r["bias"], r["precision"], r["recall"], r["f1"]] for r in sweep_log])
+    with open(os.path.join(out_dir, "count_exp_selected.json"), "w") as fh:
+        json.dump(dict(name=final_name, min_views=mv_final, config=cfg_final.describe(names), thr=list(cfg_final.thr), proj=cfg_final.proj,
+                       fusion=cfg_final.fusion, radius=cfg_final.radius, cameras_on=list(cfg_final.on), tune_frames=tune, test_frames=test), fh, indent=2)
+    with open(os.path.join(out_dir, "count_exp_results.txt"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+    fig, ax = plt.subplots(figsize=(7, 4.2))
+    for mv in COUNT_MVS:
+        rr = [r for r in sweep_log if r["min_views"] == mv]
+        ax.plot([float(r["thr"].split("/")[0]) for r in rr], [r["mae"] for r in rr], marker="o", label=f"min_views={mv}")
+    ax.set_xlabel("confidence threshold (common to all cameras)")
+    ax.set_ylabel("tune-frame count MAE")
+    ax.set_title("E1: ground-plane count MAE vs confidence (head, greedy 1.0 m)")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "count_exp_conf_sweep.png"), dpi=110)
+    plt.close(fig)
+
+    groups = []
+    for r in recs:
+        if r["exp"] not in groups:
+            groups.append(r["exp"])
+    fig, axes = plt.subplots(len(groups), 1, figsize=(10, 1.0 + 1.7 * sum(len([1 for r in recs if r["exp"] == g and r["split"] == "test"]) for g in groups) / 2 + 1.5 * len(groups)),
+                             gridspec_kw=dict(height_ratios=[max(len([1 for r in recs if r["exp"] == g and r["split"] == "test"]), 1) for g in groups]))
+    axes = np.atleast_1d(axes)
+    for ax, g in zip(axes, groups):
+        tt = [r for r in recs if r["exp"] == g and r["split"] == "test"]
+        tr = {r["name"]: r for r in recs if r["exp"] == g and r["split"] == "tune"}
+        y = np.arange(len(tt))
+        ax.barh(y - 0.2, [tr[r["name"]]["mae"] for r in tt], 0.4, label="tune MAE")
+        ax.barh(y + 0.2, [r["mae"] for r in tt], 0.4, xerr=[0 if r["mae_se"] != r["mae_se"] else r["mae_se"] for r in tt], label="test MAE (held out, +/- se)")
+        ax.set_yticks(y)
+        ax.set_yticklabels([r["name"] for r in tt], fontsize=7)
+        ax.invert_yaxis()
+        ax.set_title(g, fontsize=9, loc="left")
+        ax.grid(axis="x", alpha=0.3)
+    axes[0].legend(fontsize=7)
+    axes[-1].set_xlabel("count MAE (people per frame)")
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "count_exp_mae_comparison.png"), dpi=110)
+    plt.close(fig)
+    say(f"files written to {out_dir}/: count_exp_summary.csv, count_exp_per_frame.csv, count_exp_conf_sweep_tune.csv, count_exp_selected.json, "
+        "count_exp_results.txt, count_exp_conf_sweep.png, count_exp_mae_comparison.png")
+    return cfg_final, mv_final
+
+
+# ====================================================================================================
+# --count-robust: leakage-aware, constrained counting evaluation
+#   time-block train/val/test split -> constrained search on train -> finalists compared on val -> bootstrap stability
+#   -> config frozen (JSON) -> test evaluated once. Reuses the cached detections and the CountCfg/fused_points code above.
+# ====================================================================================================
+SHARED_GRID = [round(float(t), 2) for t in np.arange(0.05, 0.901, 0.05)]   # 0.05 .. 0.90 (the original grid stopped at 0.70)
+CAM_GRID = [0.30, 0.40, 0.50, 0.60, 0.70, 0.80]                              # coarse grid for per-camera thresholds
+PROJS = ("head", "feet")
+FUSION, RADIUS = "global", 1.0                                               # fixed: the original runs found them flat/best
+F1_FLOOR = 0.90                                                              # a candidate needs >= 90 % of the pool's best F1
+TERMS = ("train", "val", "test")
+
+
+# --------------------------------------------------------------------------------------------- split
+def make_split(usable, seed, block, guard, sizes):
+    """Return (rows, block_split, lo). Whole time blocks go to one split; chunks of 4 consecutive blocks are shuffled into
+    [train, train, val, test] so every split covers the whole sequence; frames within `guard` of another split are dropped."""
+    usable = sorted(int(f) for f in usable)
+    lo = usable[0]
+    bid = {f: (f - lo) // block for f in usable}
+    ids = sorted(set(bid.values()))
+    if len(ids) < 4:
+        raise SystemExit(f"only {len(ids)} time blocks of {block} frames: use a smaller --block (usable frames {usable[0]}..{usable[-1]})")
+    rng = np.random.RandomState(seed)
+    block_split = {}
+    for k in range(0, len(ids), 4):
+        chunk = ids[k:k + 4]
+        labs = list(rng.permutation(["train", "train", "val", "test"]))[:len(chunk)]
+        if len(chunk) < 4 and "test" not in labs and len(chunk) >= 2:      # keep the partial tail usable but never starve test
+            labs[-1] = "test"
+        block_split.update(dict(zip(chunk, labs)))
+    sp = {f: block_split[bid[f]] for f in usable}
+    status = {}
+    for f in usable:
+        near = [g for g in usable if sp[g] != sp[f] and abs(g - f) < guard]
+        status[f] = "guard_dropped" if near else sp[f]
+    final = {}
+    for s, n in zip(TERMS, sizes):
+        pool = [f for f in usable if status[f] == s]
+        if n == 0:
+            final[s] = []
+        elif n < 0 or len(pool) <= n:
+            final[s] = sorted(pool)
+        else:
+            final[s] = sorted([pool[int(i)] for i in np.linspace(0, len(pool) - 1, n).round()])
+    rows = []
+    for f in usable:
+        st = next((s for s in TERMS if f in final[s]), None)
+        rows.append(dict(frame=f, block=bid[f], block_split=sp[f], split=st or ("guard_dropped" if status[f] == "guard_dropped" else "unused_subsample")))
+    return rows, block_split, lo
+
+
+def region_excluding(ds, block_split, lo, block, pad=1.0):
+    """GT bounding box from every GT frame that is NOT in a test block (the original box used all GT frames, test included)."""
+    g = ds.gt()
+    fid = g[:, 0].astype(int)
+    in_test = np.array([block_split.get((f - lo) // block) == "test" for f in fid])
+    g = g[~in_test]
+    X, Y = groundplane_px_to_world_m(g[:, 2], g[:, 3])
+    return (float(X.min()) - pad, float(X.max()) + pad, float(Y.min()) - pad, float(Y.max()) + pad)
+
+
+# ------------------------------------------------------------------------------------ candidate space
+def build_candidates(names):
+    nc = len(names)
+    C = []
+
+    def add(group, family, on, idx, grid, proj, mv):
+        thr, k = [0.5] * nc, 0
+        for i in range(nc):
+            if on[i]:
+                thr[i] = grid[idx[k if len(idx) > 1 else 0]]      # shared families carry one index for all active cameras
+                k += 1
+        cfg = CountCfg(tuple(thr), proj, FUSION, RADIUS, tuple(on))
+        C.append(dict(group=group, family=family, on=tuple(on), idx=tuple(idx), grid=grid, proj=proj, mv=mv, cfg=cfg,
+                      nparam=(1 if family.endswith("shared") or family == "single" else int(sum(on)))))
+
+    for proj in PROJS:
+        for mv in (1, 2):
+            for i in range(len(SHARED_GRID)):
+                add("all3_shared", "all3_shared", (1,) * nc, (i,), SHARED_GRID, proj, mv)
+            for idx in itertools.product(range(len(CAM_GRID)), repeat=nc):
+                add("all3_percam", "all3_percam", (1,) * nc, idx, CAM_GRID, proj, mv)
+        for pair in itertools.combinations(range(nc), 2):
+            on = tuple(int(i in pair) for i in range(nc))
+            lab = "pair:" + "+".join(names[i] for i in pair)
+            for mv in (1, 2):
+                for i in range(len(SHARED_GRID)):
+                    add(lab + ":shared", "pair_shared", on, (i,), SHARED_GRID, proj, mv)
+                for idx in itertools.product(range(len(CAM_GRID)), repeat=2):
+                    add(lab + ":percam", "pair_percam", on, idx, CAM_GRID, proj, mv)
+        for c in range(nc):
+            on = tuple(int(i == c) for i in range(nc))
+            for i in range(len(SHARED_GRID)):
+                add("single:" + names[c], "single", on, (i,), SHARED_GRID, proj, 1)
+    return C
+
+
+def smoothing_matrix(C):
+    """Row i averages candidate i with its grid neighbours (one threshold moved one step): a parameter-space smoothing so a
+    sharp, lucky minimum is ranked by what its neighbourhood does, not by the spike."""
+    key = {(c["group"], c["proj"], c["mv"], c["idx"]): i for i, c in enumerate(C)}
+    N = np.zeros((len(C), len(C)), np.float32)
+    for i, c in enumerate(C):
+        nb = [i]
+        for k in range(len(c["idx"])):
+            for d in (-1, 1):
+                j = key.get((c["group"], c["proj"], c["mv"], tuple(x + d if t == k else x for t, x in enumerate(c["idx"]))))
+                if j is not None:
+                    nb.append(j)
+        N[i, nb] = 1.0 / len(nb)
+    return N
+
+
+# --------------------------------------------------------------------------------------------- matching
+def match_gated(pred, gt, radius):
+    """One-to-one matching that MAXIMISES the number of pairs within `radius` (ties: smallest total distance).
+    The original match_idx runs linear_sum_assignment on raw distances, which minimises total distance over *forced* pairs and can
+    give up a valid pair to avoid a long forced one. Same return convention as match_idx: (gt idx set, pred idx set, distances)."""
+    if len(pred) == 0 or len(gt) == 0:
+        return set(), set(), []
+    D = np.hypot(pred[:, None, 0] - gt[None, :, 0], pred[:, None, 1] - gt[None, :, 1])
+    r, c = linear_sum_assignment(np.where(D <= radius, D, 1e4))
+    good = D[r, c] <= radius
+    return set(c[good].tolist()), set(r[good].tolist()), D[r, c][good].tolist()
+
+
+# --------------------------------------------------------------------------------------------- tables
+def eval_table(ds, pc, frames, cfgs_mv, reg, memo):
+    """T[c, f] = (pred, tp, fp, fn). Same code path (fused_points + match_idx, radius MATCH_RADIUS) as the original script."""
+    T = np.zeros((len(cfgs_mv), len(frames), 4))
+    gt_n = np.zeros(len(frames))
+    for fi, fid in enumerate(frames):
+        gt = ds.gt_points(fid)[:, :2]
+        gt_n[fi] = len(gt)
+        for ci, (cfg, mv) in enumerate(cfgs_mv):
+            fused, nv = fused_points(ds, pc, fid, cfg, reg, memo)
+            pred = fused[nv >= mv]
+            mg, _, _ = match_gated(pred, gt, MATCH_RADIUS)
+            T[ci, fi] = (len(pred), len(mg), len(pred) - len(mg), len(gt) - len(mg))
+    return T, gt_n
+
+
+def agg(T, gt, W):
+    """Pooled metrics for every candidate under frame weights W (B, F): B=1 ones for plain, multinomial counts for bootstrap."""
+    err = T[:, :, 0] - gt[None, :]
+    n = W.sum(1)[None, :]
+    z = lambda a: np.zeros_like(a)
+    tp, fp, fn = T[:, :, 1] @ W.T, T[:, :, 2] @ W.T, T[:, :, 3] @ W.T
+    p = np.divide(tp, tp + fp, out=z(tp), where=(tp + fp) > 0)
+    r = np.divide(tp, tp + fn, out=z(tp), where=(tp + fn) > 0)
+    f1 = np.divide(2 * p * r, p + r, out=z(p), where=(p + r) > 0)
+    return dict(mae=(np.abs(err) @ W.T) / n, rmse=np.sqrt((err ** 2 @ W.T) / n), bias=(err @ W.T) / n, p=p, r=r, f1=f1)
+
+
+def pick(score, f1, mask, floor=F1_FLOOR):
+    ids = np.flatnonzero(mask)
+    feas = ids[f1[ids] >= floor * f1[ids].max()]
+    return int(feas[np.lexsort((-f1[feas], np.round(score[feas], 6)))[0]])
+
+
+def frame_stats(T1, gt, rng, B=2000):
+    """Robustness numbers for ONE configuration on one frame set. T1 is (F,4)."""
+    err = T1[:, 0] - gt
+    ae = np.abs(err)
+    F = len(ae)
+    if F == 0:
+        return dict(n_frames=0, mae=float("nan"), abs_err_sd=float("nan"), mae_se=float("nan"),
+                    median_abs=float("nan"), max_abs=float("nan"), top_frame_share=float("nan"),
+                    loo_mae_min=float("nan"), loo_mae_max=float("nan"), mae_ci_lo=float("nan"),
+                    mae_ci_hi=float("nan"), rmse=float("nan"), bias=float("nan"),
+                    err_sd=float("nan"), precision=float("nan"), recall=float("nan"), f1=float("nan"))
+    tp, fp, fn = T1[:, 1].sum(), T1[:, 2].sum(), T1[:, 3].sum()
+    p = tp / (tp + fp) if tp + fp else 0.0
+    r = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * p * r / (p + r) if p + r else 0.0
+    loo = [np.delete(ae, i).mean() for i in range(F)] if F > 1 else [ae.mean()]
+    boots = rng.randint(0, F, size=(B, F))
+    bm = ae[boots].mean(1)
+    return dict(n_frames=F, mae=ae.mean(), abs_err_sd=ae.std(ddof=1) if F > 1 else float("nan"),
+                mae_se=ae.std(ddof=1) / np.sqrt(F) if F > 1 else float("nan"), median_abs=float(np.median(ae)), max_abs=ae.max(),
+                top_frame_share=ae.max() / ae.sum() if ae.sum() else 0.0, loo_mae_min=min(loo), loo_mae_max=max(loo),
+                mae_ci_lo=float(np.percentile(bm, 2.5)), mae_ci_hi=float(np.percentile(bm, 97.5)), rmse=float(np.sqrt((err ** 2).mean())),
+                bias=err.mean(), err_sd=err.std(ddof=1) if F > 1 else float("nan"), precision=p, recall=r, f1=f1)
+
+
+# ------------------------------------------------------------------------------------- diagnostics
+def camera_visibility(ds, gt):
+    """Fraction of GT people each camera can see (projects inside image + ROI), as in evaluate_yolo.visible_cams but per camera."""
+    out = {}
+    for v, cam in ds.cameras.items():
+        uv0, ok0 = cam.project(np.column_stack([gt[:, :2], np.zeros(len(gt))]))
+        _, okh = cam.project(np.column_stack([gt[:, :2], gt[:, 2]]))
+        ok = ok0 & okh
+        roi = ds.roi.get(v)
+        if roi is not None and ok.any():
+            u = np.clip(uv0[:, 0].astype(int), 0, roi.shape[1] - 1)
+            w = np.clip(uv0[:, 1].astype(int), 0, roi.shape[0] - 1)
+            ok &= roi[w, u] > 0
+        out[v] = ok
+    return out
+
+
+def complementarity(ds, pc, frames, thr, proj, reg, vis_fn):
+    """Per camera: which GT people its own detections hit (1 m, one-to-one). Then union / unique contribution / overlap, and the
+    precision of fused tracks by number of supporting cameras."""
+    names = list(ds.cameras)
+    hits = {v: [] for v in names}
+    vis = {v: [] for v in names}
+    prec_by_nv = {}
+    for fid in frames:
+        gt = ds.gt_points(fid)
+        vf = vis_fn(ds, gt) if vis_fn else {v: np.ones(len(gt), bool) for v in names}
+        for v in names:
+            xy, ok, s = pc[(fid, v, proj)]
+            sel = (s >= thr[v]) & ok
+            mg, _, _ = match_gated(xy[sel], gt[:, :2], MATCH_RADIUS)
+            hits[v].append(np.array([i in mg for i in range(len(gt))]))
+            vis[v].append(vf[v])
+        cfg = CountCfg(tuple(thr[v] for v in names), proj, FUSION, RADIUS, (1,) * len(names))
+        fused, nv = fused_points(ds, pc, fid, cfg, reg, {})
+        mg, mp, _ = match_gated(fused, gt[:, :2], MATCH_RADIUS)
+        for k in np.unique(nv):
+            m = nv == k
+            a, b = prec_by_nv.get(int(k), (0, 0))
+            prec_by_nv[int(k)] = (a + sum(1 for i in np.flatnonzero(m) if i in mp), b + int(m.sum()))
+    H = {v: np.concatenate(hits[v]) for v in names}
+    V = {v: np.concatenate(vis[v]) for v in names}
+    rows = []
+    allhit = np.any([H[v] for v in names], axis=0)
+    for v in names:
+        others = np.any([H[u] for u in names if u != v], axis=0)
+        rows.append(dict(item=f"{v}", thr=thr[v], visible_frac=V[v].mean(), recall_all_gt=H[v].mean(),
+                         recall_if_visible=(H[v] & V[v]).sum() / max(V[v].sum(), 1), unique_hits=int((H[v] & ~others).sum()),
+                         unique_share_of_union=(H[v] & ~others).sum() / max(allhit.sum(), 1)))
+    for a, b in itertools.combinations(names, 2):
+        u = (H[a] | H[b]).sum()
+        rows.append(dict(item=f"{a}&{b}", jaccard_of_hits=(H[a] & H[b]).sum() / max(u, 1), union_recall=u / len(H[a]),
+                         gain_over_best_single=u / len(H[a]) - max(H[a].mean(), H[b].mean())))
+    rows.append(dict(item="all_cameras", union_recall=allhit.mean(), gain_over_best_single=allhit.mean() - max(H[v].mean() for v in names)))
+    for k, (a, b) in sorted(prec_by_nv.items()):
+        rows.append(dict(item=f"fused_tracks_seen_by_{k}_cams", n_tracks=b, precision=a / max(b, 1)))
+    return rows
+
+
+# ------------------------------------------------------------------------------------------- driver
+def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_visibility, region_fn=region_excluding,
+               region_all_fn=None):
+    out_dir = out_dir or os.path.join(OUT_DIR, "count_robust")
+    os.makedirs(out_dir, exist_ok=True)
+    names = list(ds.cameras)
+    lines = []
+
+    def say(s=""):
+        print(s)
+        lines.append(s)
+
+    # ---- 1. split --------------------------------------------------------------------------------
+    _, _, usable = pick_frames(ds, args)
+    sizes = [int(x) for x in args.split_sizes.split(",")]
+    srows, block_split, lo = make_split(usable, args.seed, args.block, args.guard, sizes)
+    split = {s: [r["frame"] for r in srows if r["split"] == s] for s in TERMS}
+    assert not (set(split["train"]) & set(split["val"])) and not (set(split["train"]) & set(split["test"])) and not (set(split["val"]) & set(split["test"]))
+    gaps = {(a, b): min((abs(x - y) for x in split[a] for y in split[b]), default=None) for a, b in (("train", "val"), ("train", "test"), ("val", "test"))}
+    old = json.load(open(args.old_selected)) if args.old_selected and os.path.exists(args.old_selected) else {}
+    old_seen = set(old.get("tune_frames", [])) | set(old.get("test_frames", []))
+    for r in srows:
+        r["gt_count"] = len(ds.gt_points(r["frame"]))
+        r["seen_in_original_run"] = int(r["frame"] in old_seen)
+    write_csv(os.path.join(out_dir, "count_robust_split.csv"), list(srows[0].keys()), [list(r.values()) for r in srows])
+    say(f"COUNT ROBUST | seed {args.seed} | block {args.block} frames | guard {args.guard} frames | usable labelled frames: {len(usable)} ({usable[0]}..{usable[-1]})")
+    for s in TERMS:
+        say(f"  {s:5s} ({len(split[s])} frames): {split[s]}")
+    say(f"  minimum frame gap between splits: {', '.join(f'{a}-{b}: {g}' for (a, b), g in gaps.items())}")
+    seen = sorted(set(split["test"]) & old_seen)
+    say(f"  test frames that were already inspected in the original run: {seen}" + (" -> this test split is not 100 % virgin (they were only reported descriptively, never used to select)" if seen else ""))
+    dev = sorted(split["train"] + split["val"])
+
+    # ---- detections / projections (cached) --------------------------------------------------------
+    allf = sorted(set(split["train"]) | set(split["val"]) | set(split["test"]))
+    if pc is None:
+        cfg_y = YoloConfig(**{**base, "conf": SWEEP_MIN})
+        dets, _ = detect_all(ds, cfg_y, allf, not args.no_cache)
+        pc = build_proj_cache(ds, dets, allf)
+        if _COV_AVAILABLE:
+            pc["cov_cache"] = build_cov_cache(ds, dets, allf)
+    reg = region_fn(ds, block_split, lo, args.block)          # GT region WITHOUT test-block GT
+    reg_all = region_all_fn(ds) if region_all_fn else gt_region(ds)
+    say(f"  GT-region crop (x0,x1,y0,y1): from non-test GT = {tuple(round(x, 1) for x in reg) if reg else None} | original (all GT) = "
+        f"{tuple(round(x, 1) for x in reg_all) if reg_all else None}")
+
+    # ---- 2. TRAIN search ---------------------------------------------------------------------------
+    C = build_candidates(names)
+    N = smoothing_matrix(C)
+    cm = [(c["cfg"], c["mv"]) for c in C]
+    memo = {}
+    say(f"\nsearching {len(C)} candidate configurations (fusion={FUSION} r={RADIUS} m fixed) on {len(dev)} train+val frames ...")
+    T_dev, gt_dev = eval_table(ds, pc, dev, cm, reg, memo)
+    pos = {f: i for i, f in enumerate(dev)}
+    tr_i = [pos[f] for f in split["train"]]
+    va_i = [pos[f] for f in split["val"]]
+    Wtr = np.ones((1, len(tr_i)))
+    M_tr = agg(T_dev[:, tr_i], gt_dev[tr_i], Wtr)
+    mae_tr, f1_tr = M_tr["mae"][:, 0], M_tr["f1"][:, 0]
+    smooth_tr = N @ mae_tr
+    fam = np.array([c["family"] for c in C])
+    grp = np.array([c["group"] for c in C])
+    fin = {}                                                     # role -> candidate index
+
+    def best_in(mask):
+        return pick(smooth_tr, f1_tr, mask)
+
+    fin["A all3 shared thr"] = best_in(grp == "all3_shared")
+    fin["B all3 per-camera thr"] = best_in(grp == "all3_percam")
+    fin["C2s best pair shared thr"] = best_in(fam == "pair_shared")
+    fin["C2p best pair per-camera thr"] = best_in(fam == "pair_percam")
+    for v in names:
+        fin[f"D single {v}"] = best_in(grp == f"single:{v}")
+
+    cov_candidates = []
+    if _COV_AVAILABLE and "cov_cache" in pc:
+        say(f"\nevaluating covariance fusion candidates on {len(dev)} train+val frames ...")
+        # Build candidate covariance configurations
+        for i_s in range(len(SHARED_GRID)):
+            for mv_c in (1, 2):
+                cfg_c = CountCfg((SHARED_GRID[i_s],) * len(names), "head", "cov", 0.0, (1,) * len(names))
+                cov_candidates.append(dict(group="cov_shared", family="cov_shared", on=(1,) * len(names), mv=mv_c, cfg=cfg_c, nparam=1))
+        for idx_c in itertools.product(range(len(CAM_GRID)), repeat=len(names)):
+            for mv_c in (1, 2):
+                thr_c = tuple(CAM_GRID[k] for k in idx_c)
+                cfg_c = CountCfg(thr_c, "head", "cov", 0.0, (1,) * len(names))
+                cov_candidates.append(dict(group="cov_percam", family="cov_percam", on=(1,) * len(names), mv=mv_c, cfg=cfg_c, nparam=len(names)))
+        
+        cm_cov = [(c["cfg"], c["mv"]) for c in cov_candidates]
+        T_cov, _ = eval_table(ds, pc, dev, cm_cov, reg, memo)
+        M_tr_cov = agg(T_cov[:, tr_i], gt_dev[tr_i], Wtr)
+        mae_cov_tr, f1_cov_tr = M_tr_cov["mae"][:, 0], M_tr_cov["f1"][:, 0]
+        
+        # Select best shared & best per-camera covariance finalists on TRAIN
+        grp_cov = np.array([c["group"] for c in cov_candidates])
+        def best_in_cov(mask):
+            return pick(mae_cov_tr, f1_cov_tr, mask)
+        
+        best_cov_shared_idx = best_in_cov(grp_cov == "cov_shared")
+        best_cov_percam_idx = best_in_cov(grp_cov == "cov_percam")
+        cov_shared_cand = cov_candidates[best_cov_shared_idx]
+        cov_percam_cand = cov_candidates[best_cov_percam_idx]
+    
+    originals = {
+        "orig E1 per-view (head greedy)": (CountCfg((0.60, 0.70, 0.70), "head", "greedy", 1.0, (1, 1, 1)), 1),
+        "orig E3 global r1 feet": (CountCfg((0.65, 0.65, 0.65), "feet", "global", 1.0, (1, 1, 1)), 1),
+        "orig E4 selected (view1 off)": (CountCfg((0.5, 0.5, 0.4), "feet", "global", 1.0, (0, 1, 1)), 1),
+    }
+    fin_idx = list(fin.values())
+    roles = list(fin)
+    fcfg = [(C[i]["cfg"], C[i]["mv"]) for i in fin.values()]
+    
+    if _COV_AVAILABLE and "cov_cache" in pc:
+        roles.append("COV all3 shared thr")
+        fcfg.append((cov_shared_cand["cfg"], cov_shared_cand["mv"]))
+        roles.append("COV all3 per-camera thr")
+        fcfg.append((cov_percam_cand["cfg"], cov_percam_cand["mv"]))
+    
+    roles += list(originals)
+    fcfg += list(originals.values())
+
+    # ---- 3. VAL comparison of finalists ----------------------------------------------------------------
+    rng = np.random.RandomState(args.seed + 1)
+    tabs, gts = {}, {}
+    tabs["train"], gts["train"] = eval_table(ds, pc, split["train"], fcfg, reg, memo)
+    tabs["val"], gts["val"] = eval_table(ds, pc, split["val"], fcfg, reg, memo)
+    mv_ = agg(tabs["val"], gts["val"], np.ones((1, len(split["val"]))))
+    has_cov = _COV_AVAILABLE and "cov_cache" in pc
+    nrole = len(fin) + (2 if has_cov else 0)
+    
+    # helper for candidate params and descriptions across Euclidean and Covariance finalists
+    def get_fcfg_info(idx):
+        if idx < len(fin):
+            c_entry = C[fin_idx[idx]]
+            return c_entry["nparam"], c_entry["cfg"].describe(names) + " mv=" + str(c_entry["mv"])
+        elif idx == len(fin):
+            return 1, cov_shared_cand["cfg"].describe(names) + " mv=" + str(cov_shared_cand["mv"])
+        elif idx == len(fin) + 1:
+            return len(names), cov_percam_cand["cfg"].describe(names) + " mv=" + str(cov_percam_cand["mv"])
+        else:
+            cfg_o, mv_o = list(originals.values())[idx - nrole]
+            return 3, cfg_o.describe(names) + " mv=" + str(mv_o)
+
+    val_mae, val_f1 = mv_["mae"][:nrole, 0], mv_["f1"][:nrole, 0]
+    feas = [i for i in range(nrole) if val_f1[i] >= F1_FLOOR * val_f1[:nrole].max()]
+    b = min(feas, key=lambda i: (round(val_mae[i], 6), -val_f1[i]))
+    ae_b = np.abs(tabs["val"][b, :, 0] - gts["val"])
+    se_b = ae_b.std(ddof=1) / np.sqrt(len(ae_b)) if len(ae_b) > 1 else 0.0
+    within = [i for i in feas if val_mae[i] <= val_mae[b] + se_b]
+    cplx = lambda i: get_fcfg_info(i)[0]
+    rec = min(within, key=lambda i: (cplx(i), -val_f1[i], val_mae[i]))
+    rec_role = roles[rec]
+    say(f"\nVALIDATION (rule: F1 >= {F1_FLOOR:.0%} of best finalist F1, then lowest MAE, then simplest config within 1 s.e. of best)")
+    say(f"{'finalist':32s} {'config':74s} | train MAE  val MAE   val F1")
+    for i, r_ in enumerate(roles[:nrole]):
+        nparam_i, desc_i = get_fcfg_info(i)
+        mt = agg(tabs["train"][i:i + 1], gts["train"], np.ones((1, len(split["train"]))))
+        say(f"{r_:32s} {desc_i:74s} | {mt['mae'][0, 0]:9.2f} {val_mae[i]:8.2f} {val_f1[i]:8.3f}" + ("   <== recommended" if i == rec else ""))
+
+    # ---- 4. stability by bootstrap (train+val only) -----------------------------------------------------
+    B = args.boot
+    Wb = rng.multinomial(len(dev), [1 / len(dev)] * len(dev), size=B).astype(float)
+    Mb = agg(T_dev, gt_dev, Wb)
+    sm_b = N @ Mb["mae"]
+    pool_pc = np.isin(fam, ["all3_percam", "pair_percam", "single"])
+    pool_a3 = grp == "all3_percam"
+    stab, thr_draw = [], {"constrained (F1 floor + smoothed)": [], "MAE-only (original rule)": []}
+    for bi in range(B):
+        for rule in thr_draw:
+            if rule.startswith("MAE-only"):
+                i = pick(Mb["mae"][:, bi], Mb["f1"][:, bi], pool_pc, floor=0.0)
+            else:
+                i = pick(sm_b[:, bi], Mb["f1"][:, bi], pool_pc)
+            thr_draw[rule].append((C[i]["on"], C[i]["cfg"].thr, C[i]["family"]))
+    rows_st = []
+    for rule, d in thr_draw.items():
+        for on in sorted({x[0] for x in d}):
+            rows_st.append([rule, "cameras_on=" + "".join(map(str, on)), sum(x[0] == on for x in d) / B])
+        for k, v in enumerate(names):
+            rows_st.append([rule, f"P({v} enabled)", float(np.mean([x[0][k] for x in d]))])
+    a3_thr = []
+    for bi in range(B):
+        i = pick(sm_b[:, bi], Mb["f1"][:, bi], pool_a3)
+        a3_thr.append(C[i]["cfg"].thr)
+    a3_thr = np.array(a3_thr)
+    for k, v in enumerate(names):
+        rows_st.append(["all3_percam re-selected per bootstrap", f"thr {v} mean/sd/min/max", f"{a3_thr[:, k].mean():.2f}/{a3_thr[:, k].std():.2f}/{a3_thr[:, k].min():.2f}/{a3_thr[:, k].max():.2f}"])
+    write_csv(os.path.join(out_dir, "count_robust_stability.csv"), ["rule_or_pool", "item", "value"], rows_st)
+    say(f"\nSTABILITY (bootstrap B={B} over {len(dev)} train+val frames; pool = per-camera-threshold configs over every camera subset)")
+    for r_ in rows_st:
+        if "enabled" in r_[1] or r_[0].startswith("all3"):
+            say(f"  {r_[0]:42s} {r_[1]:28s} {r_[2] if isinstance(r_[2], str) else f'{r_[2]:.2f}'}")
+
+    # ---- camera diagnostics (dev frames) --------------------------------------------------------------
+    sg = [i for i, c in enumerate(C) if c["family"] == "single"]
+    Msg = agg(T_dev[sg], gt_dev, np.ones((1, len(dev))))
+    write_csv(os.path.join(out_dir, "count_robust_camera_single.csv"),
+                ["camera", "proj", "thr", "mae", "bias", "precision", "recall", "f1"],
+                [[C[i]["group"].split(":")[1], C[i]["proj"], C[i]["cfg"].thr[C[i]["on"].index(1)], Msg["mae"][k, 0], Msg["bias"][k, 0], Msg["p"][k, 0], Msg["r"][k, 0], Msg["f1"][k, 0]]
+                 for k, i in enumerate(sg)])
+    a_idx = fin["A all3 shared thr"]
+    proj_a = C[a_idx]["proj"]
+    thr_cam = {}
+    for v in names:
+        cand = [k for k, i in enumerate(sg) if C[i]["group"] == f"single:{v}" and C[i]["proj"] == proj_a]
+        k = max(cand, key=lambda k: Msg["f1"][k, 0])
+        thr_cam[v] = C[sg[k]]["cfg"].thr[names.index(v)]
+    comp = complementarity(ds, pc, dev, thr_cam, proj_a, reg, vis_fn)
+    keys = ["item", "thr", "visible_frac", "recall_all_gt", "recall_if_visible", "unique_hits", "unique_share_of_union", "jaccard_of_hits", "union_recall", "gain_over_best_single", "n_tracks", "precision"]
+    write_csv(os.path.join(out_dir, "count_robust_complementarity.csv"), keys, [[r.get(k, "") for k in keys] for r in comp])
+    say(f"\nCOMPLEMENTARITY (train+val frames, each camera alone at its best-F1 threshold {thr_cam}, proj={proj_a})")
+    for r_ in comp:
+        say("  " + " ".join(f"{k}={r_[k]:.3f}" if isinstance(r_[k], float) else f"{k}={r_[k]}" for k in r_))
+
+    # ---- 5. FREEZE, then the single test evaluation --------------------------------------------------------
+    frozen = dict(recommended=rec_role, protocol=dict(seed=args.seed, block=args.block, guard=args.guard, split_sizes=sizes, f1_floor=F1_FLOOR,
+                  fusion=FUSION, radius=RADIUS, shared_grid=SHARED_GRID, per_camera_grid=CAM_GRID, selection="train: smoothed MAE under F1 floor; val: F1 floor, MAE, simplest within 1 s.e."),
+                  finalists={r_: dict(config=c.describe(names), min_views=mv, thr=list(c.thr), proj=c.proj, fusion=c.fusion, radius=c.radius, cameras_on=list(c.on))
+                             for r_, (c, mv) in zip(roles, fcfg)},
+                  frames={s: split[s] for s in TERMS}, gt_region_from_non_test_gt=list(reg) if reg else None)
+    with open(os.path.join(out_dir, "count_robust_config.json"), "w") as fh:
+        json.dump(frozen, fh, indent=2)
+    say(f"\nFROZEN (config JSON written before any test frame is evaluated): recommended = {rec_role}")
+    tabs["test"], gts["test"] = eval_table(ds, pc, split["test"], fcfg, reg, memo)
+
+    # ---- reports ------------------------------------------------------------------------------------------------
+    srec, per = [], []
+    for si, s in enumerate(TERMS):
+        for ri, r_ in enumerate(roles):
+            st = frame_stats(tabs[s][ri], gts[s], np.random.RandomState(args.seed + 7))
+            c, mv = fcfg[ri]
+            srec.append(dict(config=r_, split=s, role="original" if r_.startswith("orig") else ("recommended" if ri == rec else "finalist"),
+                             min_views=mv, description=c.describe(names), **st))
+            for fi, f in enumerate(split[s]):
+                p_, tp, fp, fn = tabs[s][ri, fi]
+                per.append([r_, s, f, int(gts[s][fi]), int(p_), int(tp), int(fp), int(fn), int(p_ - gts[s][fi]), int(abs(p_ - gts[s][fi]))])
+    cols = list(srec[0].keys())
+    write_csv(os.path.join(out_dir, "count_robust_summary.csv"), cols, [[r[k] for k in cols] for r in srec])
+    write_csv(os.path.join(out_dir, "count_robust_per_frame.csv"),
+                ["config", "split", "frame", "gt_count", "pred_count", "tp", "fp", "fn", "error", "abs_error"], per)
+
+    # matcher audit: original match_idx vs gated matcher, same fused predictions
+    aud = []
+    for ri, r_ in enumerate(roles):
+        for s_ in TERMS:
+            to = tg = 0
+            for fid in split[s_]:
+                gt = ds.gt_points(fid)[:, :2]
+                fused, nv = fused_points(ds, pc, fid, fcfg[ri][0], reg, memo)
+                pred = fused[nv >= fcfg[ri][1]]
+                to += len(match_idx(pred, gt, MATCH_RADIUS)[0])
+                tg += len(match_gated(pred, gt, MATCH_RADIUS)[0])
+            aud.append([r_, s_, to, tg, tg - to])
+    write_csv(os.path.join(out_dir, "count_robust_matcher_audit.csv"), ["config", "split", "tp_original_match_idx", "tp_gated_match", "extra_tp_found"], aud)
+
+    # temporal subsets: terciles of the whole frame range, per split
+    cuts = np.percentile(allf, [33.3, 66.7])
+    sub = []
+    for ri, r_ in enumerate(roles):
+        for s in TERMS:
+            fr = np.array(split[s])
+            ter = np.digitize(fr, cuts)
+            for t in range(3):
+                m = ter == t
+                if m.sum() == 0:
+                    continue
+                a = agg(tabs[s][ri:ri + 1][:, m], gts[s][m], np.ones((1, int(m.sum()))))
+                sub.append([r_, s, f"time_tercile_{t + 1}", int(m.sum()), a["mae"][0, 0], a["bias"][0, 0], a["f1"][0, 0]])
+    write_csv(os.path.join(out_dir, "count_robust_subsets.csv"), ["config", "split", "subset", "n_frames", "mae", "bias", "f1"], sub)
+
+    # crop sensitivity on test (recommended, orig E4, A)
+    sens = []
+    if len(split["test"]) > 0:
+        for lab, rg in (("non-test-GT box (used)", reg), ("original all-GT box", reg_all), ("no crop", None)):
+            sel = [rec, roles.index("orig E4 selected (view1 off)"), 0]
+            t_, g_ = eval_table(ds, pc, split["test"], [fcfg[i] for i in sel], rg, {})
+            a = agg(t_, g_, np.ones((1, len(split["test"]))))
+            for k, i in enumerate(sel):
+                sens.append([roles[i], lab, a["mae"][k, 0], a["bias"][k, 0], a["p"][k, 0], a["r"][k, 0], a["f1"][k, 0]])
+    write_csv(os.path.join(out_dir, "count_robust_crop_sensitivity_test.csv"), ["config", "region", "mae", "bias", "precision", "recall", "f1"], sens)
+
+    by = {(r["config"], r["split"]): r for r in srec}
+    say("\nRESULTS (every config, same protocol)   [train/val = used for choosing; TEST = held out, evaluated once after the freeze]")
+    say(f"{'config':32s} {'split':5s} | MAE  (sd|e|)  RMSE  bias | Prec  Rec   F1  | maxFrame% LOO-MAE range | boot95% MAE")
+    for r_ in roles:
+        for s in TERMS:
+            x = by[(r_, s)]
+            say(f"{r_:32s} {s:5s} | {x['mae']:5.2f} ({x['abs_err_sd']:5.2f}) {x['rmse']:5.2f} {x['bias']:+6.2f} | {x['precision']:.3f} {x['recall']:.3f} {x['f1']:.3f} | "
+                f"{100 * x['top_frame_share']:5.1f}%   {x['loo_mae_min']:5.2f}-{x['loo_mae_max']:5.2f} | {x['mae_ci_lo']:5.2f}-{x['mae_ci_hi']:5.2f}")
+        say()
+    ri_rec, ri_e4, ri_a = rec, roles.index("orig E4 selected (view1 off)"), 0
+    if len(split["test"]) > 0:
+        for lab, j in (("orig E4 selected", ri_e4), ("A all3 shared thr", ri_a)):
+            d = np.abs(tabs["test"][j, :, 0] - gts["test"]) - np.abs(tabs["test"][ri_rec, :, 0] - gts["test"])
+            say(f"paired TEST per-frame |error|, {lab} minus recommended: {d.mean():+.2f} (se {d.std(ddof=1) / np.sqrt(len(d)):.2f}, {len(d)} frames; positive = recommended better)")
+        say("matcher audit (TP found by original match_idx -> gated matcher, test split): " + ", ".join(f"{a[0]}: {a[2]}->{a[3]}" for a in aud if a[1] == "test"))
+    gen = [by[(r_, "val")]["mae"] - by[(r_, "train")]["mae"] for r_ in roles]
+    say("train->val MAE change per config (overfitting indicator): " + ", ".join(f"{r_}: {g:+.1f}" for r_, g in zip(roles, gen)))
+    say("\nLIMITATIONS\n"
+        f"  - {len(split['train'])}/{len(split['val'])}/{len(split['test'])} train/val/test frames; frames inside a time block are near-duplicates, so the effective sample size is closer to the\n"
+        "    number of blocks than the number of frames. Bootstrap CIs over frames are therefore optimistic. Differences smaller than the CI are not evidence.\n"
+        "  - the GT-region crop is an oracle scene prior; it is now derived without test-block GT, but any crop inherits knowledge of where people stand.\n"
+        "  - count MAE rewards cancelling false positives against misses; read it together with precision/recall/F1 (low F1 with a low MAE means the count is right for the wrong reasons).\n"
+        "  - camera calibration, YOLO weights and fusion algorithm are unchanged by design; poor ground-plane precision (all configs) is a calibration/association limit, not tuned away here.")
+    say(f"\nRECOMMENDED (chosen before test): {rec_role}: {fcfg[rec][0].describe(names)} min_views={fcfg[rec][1]}")
+    x = by[(rec_role, 'test')]
+    say(f"HELD-OUT TEST for it: MAE {x['mae']:.2f} (bootstrap 95% {x['mae_ci_lo']:.2f}-{x['mae_ci_hi']:.2f}) RMSE {x['rmse']:.2f} bias {x['bias']:+.2f} P {x['precision']:.3f} R {x['recall']:.3f} F1 {x['f1']:.3f}")
+    best_t = min(roles, key=lambda r_: by[(r_, 'test')]['mae'])
+    if best_t != rec_role:
+        say(f"note: {best_t} has a lower test MAE ({by[(best_t, 'test')]['mae']:.2f}); that is NOT used to change the choice (selecting on test would be optimising on test).")
+
+    # ---- plots ----------------------------------------------------------------------------------------------------------
+    colors = {f: c for f, c in zip(["all3_shared", "all3_percam", "pair_shared", "pair_percam", "single"], plt.cm.tab10.colors)}
+    fig, ax = plt.subplots(figsize=(7.5, 5))
+    for f_, col in colors.items():
+        m = fam == f_
+        ax.scatter(mae_tr[m], f1_tr[m], s=6, alpha=0.25, color=col, label=f"{f_} (train, all candidates)")
+    for i, r_ in enumerate(roles):
+        ax.scatter(by[(r_, "val")]["mae"], by[(r_, "val")]["f1"], marker="*" if i != rec else "P", s=120 if i != rec else 170, edgecolor="k", color="none" if r_.startswith("orig") else "gold", zorder=5)
+        ax.annotate(r_.split(" ")[0] + " " + r_.split(" ")[1], (by[(r_, "val")]["mae"], by[(r_, "val")]["f1"]), fontsize=6, xytext=(3, 3), textcoords="offset points")
+    ax.set_xlabel("count MAE (people/frame)"); ax.set_ylabel("F1 (1 m match)"); ax.grid(alpha=0.3)
+    ax.set_title("Train candidates (dots) and finalists on VAL (stars): low MAE does not imply good F1", fontsize=9)
+    ax.legend(fontsize=6); fig.tight_layout(); fig.savefig(os.path.join(out_dir, "count_robust_mae_vs_f1.png"), dpi=110); plt.close(fig)
+
+    show = [rec_role, "A all3 shared thr", "B all3 per-camera thr", "orig E4 selected (view1 off)"]
+    show = list(dict.fromkeys(show))
+    fr_all = [(s, f) for s in TERMS for f in split[s]]
+    fig, ax = plt.subplots(figsize=(max(8, 0.5 * len(fr_all)), 4.2))
+    w = 0.8 / len(show)
+    for k, r_ in enumerate(show):
+        ri = roles.index(r_)
+        vals = [abs(tabs[s][ri, split[s].index(f), 0] - gts[s][split[s].index(f)]) for s, f in fr_all]
+        ax.bar(np.arange(len(fr_all)) + k * w, vals, w, label=r_)
+    for s, col in zip(TERMS, ("#dfe8f5", "#e8f5df", "#f5e1df")):
+        idx = [i for i, (ss, _) in enumerate(fr_all) if ss == s]
+        if idx:
+            ax.axvspan(min(idx) - 0.45, max(idx) + 0.85, color=col, alpha=0.6, zorder=0)
+            ax.text((min(idx) + max(idx)) / 2, ax.get_ylim()[1] * 0.97, s.upper() + (" (held out)" if s == "test" else ""), ha="center", fontsize=8)
+    ax.set_xticks(np.arange(len(fr_all)) + 0.4 - w / 2); ax.set_xticklabels([str(f) for _, f in fr_all], rotation=90, fontsize=7)
+    ax.set_ylabel("|count error| (people)"); ax.legend(fontsize=7); ax.grid(axis="y", alpha=0.3)
+    ax.set_title("Per-frame absolute count error (same frames, same protocol for every config)", fontsize=9)
+    fig.tight_layout(); fig.savefig(os.path.join(out_dir, "count_robust_per_frame_error.png"), dpi=110); plt.close(fig)
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 0.9 + 0.45 * len(roles)), sharey=True)
+    y = np.arange(len(roles))
+    for k, s in enumerate(TERMS):
+        axes[0].barh(y + (k - 1) * 0.27, [by[(r_, s)]["mae"] for r_ in roles], 0.27, label=s,
+                     xerr=None if s != "test" else [[by[(r_, s)]["mae"] - by[(r_, s)]["mae_ci_lo"] for r_ in roles], [by[(r_, s)]["mae_ci_hi"] - by[(r_, s)]["mae"] for r_ in roles]])
+        axes[1].barh(y + (k - 1) * 0.27, [by[(r_, s)]["f1"] for r_ in roles], 0.27, label=s)
+    axes[0].set_yticks(y); axes[0].set_yticklabels([r_ + (" *" if i == rec else "") for i, r_ in enumerate(roles)], fontsize=7); axes[0].invert_yaxis()
+    axes[0].set_xlabel("count MAE (test bars: bootstrap 95% CI)"); axes[1].set_xlabel("F1"); axes[0].legend(fontsize=7)
+    for a in axes:
+        a.grid(axis="x", alpha=0.3)
+    fig.suptitle("train / val / TEST: * = recommended (chosen before test)", fontsize=9)
+    fig.tight_layout(); fig.savefig(os.path.join(out_dir, "count_robust_split_comparison.png"), dpi=110); plt.close(fig)
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8))
+    allk = sorted({"".join(map(str, x[0])) for d in thr_draw.values() for x in d})
+    for j, (rule, d) in enumerate(thr_draw.items()):
+        fr_ = [np.mean(["".join(map(str, x[0])) == k for x in d]) for k in allk]
+        axes[0].bar(np.arange(len(allk)) + (j - 0.5) * 0.4, fr_, 0.4, label=rule)
+    axes[0].set_xticks(np.arange(len(allk))); axes[0].set_xticklabels(allk); axes[0].set_xlabel("cameras enabled (" + ",".join(names) + ")"); axes[0].set_ylabel("selection frequency in bootstrap")
+    axes[0].legend(fontsize=7); axes[0].grid(axis="y", alpha=0.3)
+    for k, v in enumerate(names):
+        axes[1].hist(a3_thr[:, k] + (k - 1) * 0.012, bins=np.arange(0.275, 0.84, 0.05), alpha=0.5, label=v)
+    axes[1].set_xlabel("selected threshold (all-3 per-camera family, per bootstrap resample)"); axes[1].legend(fontsize=7)
+    fig.suptitle("Selection stability over resampled train+val frames", fontsize=9)
+    fig.tight_layout(); fig.savefig(os.path.join(out_dir, "count_robust_stability.png"), dpi=110); plt.close(fig)
+
+    say(f"\nfiles in {out_dir}: count_robust_split.csv, _config.json, _summary.csv, _per_frame.csv, _subsets.csv, _stability.csv, _camera_single.csv, "
+        "_complementarity.csv, _crop_sensitivity_test.csv, _matcher_audit.csv, _report.txt and 4 PNGs")
+    with open(os.path.join(out_dir, "count_robust_report.txt"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return frozen
+
+
 def main():
     global ASSOC_TOL
     ap = argparse.ArgumentParser(description="Evaluate YOLO person detection on CityStreet")
@@ -892,6 +1849,14 @@ def main():
     ap.add_argument("--dist-model", choices=["tsai", "quartic", "official"], default=None)
     ap.add_argument("--refit-views", default="view2,view3")
     ap.add_argument("--assoc-tol", type=float, default=ASSOC_TOL)
+    ap.add_argument("--count-exp", action="store_true", help="run the counting-accuracy experiments (confidence, projection, fusion, per-camera); writes eval_outputs/count_experiments/")
+    ap.add_argument("--count-robust", action="store_true", help="block-split train/val/test, constrained search, bootstrap stability; writes eval_outputs/count_robust/")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--block", type=int, default=100, help="--count-robust: frames per contiguous time block (whole blocks go to one split)")
+    ap.add_argument("--guard", type=int, default=25, help="--count-robust: frames dropped around every split boundary")
+    ap.add_argument("--split-sizes", default="24,12,16", help="--count-robust: max frames per train,val,test (0 = all)")
+    ap.add_argument("--boot", type=int, default=300, help="--count-robust: bootstrap replicates for the stability analysis")
+    ap.add_argument("--old-selected", default=os.path.join(OUT_DIR, "count_experiments", "count_exp_selected.json"))
     args = ap.parse_args()
     ASSOC_TOL = args.assoc_tol
     if (args.density or args.heatmaps) and not args.dist_model:
@@ -908,6 +1873,9 @@ def main():
         print(f"distortion model for all cameras: {args.dist_model}")
     if not len(ds.gt()):
         sys.exit(f"No ground truth found under {args.data_root} (expected {ds.gt_h5})")
+    if args.count_robust:  # leakage-aware, constrained re-run of the counting experiments (see run_robust above)
+        run_robust(ds, base, args)
+        return
     tune, test, usable = pick_frames(ds, args)
     if not (tune or test):
         sys.exit(f"No frames with GT + VIA labels in all views were found ({len(usable)} usable).")
@@ -946,6 +1914,11 @@ def main():
     else:
         thr, how = max(test_sw, key=lambda r: r["f1"])["conf"], "best F1 on TEST frames (no tune frames: optimistic)"
     print(f"chosen confidence threshold: {thr} ({how})")
+    if args.count_exp:
+        if not (tune and test):
+            sys.exit("--count-exp needs both tune frames and test frames (it never selects parameters on test frames).")
+        run_count_experiments(ds, dets, tune, test, thr, os.path.join(OUT_DIR, "count_experiments"))
+        return
     if args.density:
         density_report(ds, dets, tune, test or tune, thr, OUT_DIR)
         return
