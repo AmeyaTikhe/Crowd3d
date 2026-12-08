@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
 import itertools
 import json
 import os
 import sys
 import time
+import zipfile
 from dataclasses import dataclass, replace
 
 import cv2
@@ -96,7 +98,40 @@ def cfg_tag(cfg):
     return s.replace(".", "p")
 
 
+def ensure_cache_bundles(cache_dir: str = CACHE_DIR, bundle_paths=None) -> int:
+    """Auto-extract downloaded Colab cache zip bundle(s) into `cache_dir` when missing .npz files."""
+    os.makedirs(cache_dir, exist_ok=True)
+    root_dir = os.path.dirname(os.path.abspath(__file__))
+    if bundle_paths is None:
+        candidates = []
+        for d in (cache_dir, root_dir):
+            if os.path.isdir(d):
+                candidates.extend(sorted(glob.glob(os.path.join(d, "eval_cache*.zip"))))
+        bundle_paths = candidates
+    extracted = 0
+    for zp in bundle_paths:
+        if not zp or not os.path.isfile(zp):
+            continue
+        with zipfile.ZipFile(zp, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                name = os.path.basename(info.filename)
+                if not name.endswith(".npz"):
+                    continue
+                dst = os.path.join(cache_dir, name)
+                if not os.path.exists(dst):
+                    with zf.open(info, "r") as src, open(dst, "wb") as out_f:
+                        out_f.write(src.read())
+                    extracted += 1
+    if extracted:
+        print(f"[cache] Extracted {extracted} cached detection files into {cache_dir}/", flush=True)
+    return extracted
+
+
 def detect_all(ds, cfg, frames, use_cache):
+    if use_cache:
+        ensure_cache_bundles(CACHE_DIR)
     os.makedirs(CACHE_DIR, exist_ok=True)
     tag, det, out, times = cfg_tag(cfg), None, {}, []
     for fid in frames:
@@ -1252,6 +1287,35 @@ def make_split(usable, seed, block, guard, sizes):
     return rows, block_split, lo
 
 
+def make_standard_split(usable, sizes=None):
+    """Standard CityStreet 300/200 chronological split:
+      - frames 636..1034 (200 frames) -> train
+      - frames 1036..1234 (100 frames) -> val   (train+val = standard 300 train frames)
+      - frames 1236..1634 (200 frames) -> test  (standard 200 test frames, strictly held out)
+    Uses block=200 anchored at lo=636 so region_excluding() drops every test frame cleanly."""
+    usable = sorted(int(f) for f in usable)
+    lo, block = TUNE_RANGE[0], 200
+    block_split = {0: "train", 1: "train", 2: "val", 3: "test", 4: "test"}
+    sp = {f: ("test" if f >= TEST_RANGE[0] else ("train" if f < lo + 2 * block else "val")) for f in usable}
+    if sizes is None:
+        sizes = [-1, -1, -1]
+    final = {}
+    for s, n in zip(TERMS, sizes):
+        pool = [f for f in usable if sp[f] == s]
+        if n == 0:
+            final[s] = []
+        elif n < 0 or len(pool) <= n:
+            final[s] = sorted(pool)
+        else:
+            final[s] = sorted([pool[int(i)] for i in np.linspace(0, len(pool) - 1, n).round()])
+    rows = []
+    for f in usable:
+        st = next((s for s in TERMS if f in final[s]), None)
+        bid = (f - lo) // block
+        rows.append(dict(frame=f, block=bid, block_split=sp[f], split=st or "unused_subsample"))
+    return rows, block_split, lo, block
+
+
 def region_excluding(ds, block_split, lo, block, pad=1.0):
     """GT bounding box from every GT frame that is NOT in a test block (the original box used all GT frames, test included)."""
     g = ds.gt()
@@ -1448,7 +1512,8 @@ def complementarity(ds, pc, frames, thr, proj, reg, vis_fn):
 # ------------------------------------------------------------------------------------------- driver
 def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_visibility, region_fn=region_excluding,
                region_all_fn=None):
-    out_dir = out_dir or os.path.join(OUT_DIR, "count_robust")
+    std_mode = bool(getattr(args, "standard_split", False))
+    out_dir = out_dir or os.path.join(OUT_DIR, "count_robust_standard" if std_mode else "count_robust")
     os.makedirs(out_dir, exist_ok=True)
     names = list(ds.cameras)
     lines = []
@@ -1459,8 +1524,13 @@ def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_v
 
     # ---- 1. split --------------------------------------------------------------------------------
     _, _, usable = pick_frames(ds, args)
-    sizes = [int(x) for x in args.split_sizes.split(",")]
-    srows, block_split, lo = make_split(usable, args.seed, args.block, args.guard, sizes)
+    if std_mode:
+        sizes = [int(x) for x in args.split_sizes.split(",")] if args.split_sizes is not None else [-1, -1, -1]
+        srows, block_split, lo, eff_block = make_standard_split(usable, sizes)
+    else:
+        sizes = [int(x) for x in (args.split_sizes or "24,12,16").split(",")]
+        eff_block = args.block
+        srows, block_split, lo = make_split(usable, args.seed, eff_block, args.guard, sizes)
     split = {s: [r["frame"] for r in srows if r["split"] == s] for s in TERMS}
     assert not (set(split["train"]) & set(split["val"])) and not (set(split["train"]) & set(split["test"])) and not (set(split["val"]) & set(split["test"]))
     gaps = {(a, b): min((abs(x - y) for x in split[a] for y in split[b]), default=None) for a, b in (("train", "val"), ("train", "test"), ("val", "test"))}
@@ -1470,9 +1540,13 @@ def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_v
         r["gt_count"] = len(ds.gt_points(r["frame"]))
         r["seen_in_original_run"] = int(r["frame"] in old_seen)
     write_csv(os.path.join(out_dir, "count_robust_split.csv"), list(srows[0].keys()), [list(r.values()) for r in srows])
-    say(f"COUNT ROBUST | seed {args.seed} | block {args.block} frames | guard {args.guard} frames | usable labelled frames: {len(usable)} ({usable[0]}..{usable[-1]})")
+    if std_mode:
+        say(f"COUNT ROBUST (STANDARD 300/200 SPLIT: 636..1034 train / 1036..1234 val / 1236..1634 test) | usable labelled frames: {len(usable)} ({usable[0]}..{usable[-1]})")
+    else:
+        say(f"COUNT ROBUST | seed {args.seed} | block {eff_block} frames | guard {args.guard} frames | usable labelled frames: {len(usable)} ({usable[0]}..{usable[-1]})")
     for s in TERMS:
-        say(f"  {s:5s} ({len(split[s])} frames): {split[s]}")
+        preview = f"{split[s][0]}..{split[s][-1]}" if len(split[s]) > 30 else str(split[s])
+        say(f"  {s:5s} ({len(split[s])} frames): {preview}")
     say(f"  minimum frame gap between splits: {', '.join(f'{a}-{b}: {g}' for (a, b), g in gaps.items())}")
     seen = sorted(set(split["test"]) & old_seen)
     say(f"  test frames that were already inspected in the original run: {seen}" + (" -> this test split is not 100 % virgin (they were only reported descriptively, never used to select)" if seen else ""))
@@ -1486,7 +1560,7 @@ def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_v
         pc = build_proj_cache(ds, dets, allf)
         if _COV_AVAILABLE:
             pc["cov_cache"] = build_cov_cache(ds, dets, allf)
-    reg = region_fn(ds, block_split, lo, args.block)          # GT region WITHOUT test-block GT
+    reg = region_fn(ds, block_split, lo, eff_block)          # GT region WITHOUT test-block GT
     reg_all = region_all_fn(ds) if region_all_fn else gt_region(ds)
     say(f"  GT-region crop (x0,x1,y0,y1): from non-test GT = {tuple(round(x, 1) for x in reg) if reg else None} | original (all GT) = "
         f"{tuple(round(x, 1) for x in reg_all) if reg_all else None}")
@@ -1660,7 +1734,7 @@ def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_v
         say("  " + " ".join(f"{k}={r_[k]:.3f}" if isinstance(r_[k], float) else f"{k}={r_[k]}" for k in r_))
 
     # ---- 5. FREEZE, then the single test evaluation --------------------------------------------------------
-    frozen = dict(recommended=rec_role, protocol=dict(seed=args.seed, block=args.block, guard=args.guard, split_sizes=sizes, f1_floor=F1_FLOOR,
+    frozen = dict(recommended=rec_role, protocol=dict(split_mode="standard_300_200" if std_mode else "block_cv", seed=args.seed, block=eff_block, guard=0 if std_mode else args.guard, split_sizes=sizes, f1_floor=F1_FLOOR,
                   fusion=FUSION, radius=RADIUS, shared_grid=SHARED_GRID, per_camera_grid=CAM_GRID, selection="train: smoothed MAE under F1 floor; val: F1 floor, MAE, simplest within 1 s.e."),
                   finalists={r_: dict(config=c.describe(names), min_views=mv, thr=list(c.thr), proj=c.proj, fusion=c.fusion, radius=c.radius, cameras_on=list(c.on))
                              for r_, (c, mv) in zip(roles, fcfg)},
@@ -1772,7 +1846,7 @@ def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_v
     show = [rec_role, "A all3 shared thr", "B all3 per-camera thr", "orig E4 selected (view1 off)"]
     show = list(dict.fromkeys(show))
     fr_all = [(s, f) for s in TERMS for f in split[s]]
-    fig, ax = plt.subplots(figsize=(max(8, 0.5 * len(fr_all)), 4.2))
+    fig, ax = plt.subplots(figsize=(min(40, max(8, 0.5 * len(fr_all))), 4.2))
     w = 0.8 / len(show)
     for k, r_ in enumerate(show):
         ri = roles.index(r_)
@@ -1834,6 +1908,7 @@ def main():
     ap.add_argument("--conf", type=float, default=None, help="force the final threshold instead of tuning it")
     ap.add_argument("--compare", action="store_true")
     ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--cache-zip", default=None, help="optional path to a downloaded Colab eval_cache*.zip bundle")
     ap.add_argument("--save-errors", type=int, default=2)
     ap.add_argument("--oracle", action="store_true")
     ap.add_argument("--reproj", action="store_true")
@@ -1854,10 +1929,13 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--block", type=int, default=100, help="--count-robust: frames per contiguous time block (whole blocks go to one split)")
     ap.add_argument("--guard", type=int, default=25, help="--count-robust: frames dropped around every split boundary")
-    ap.add_argument("--split-sizes", default="24,12,16", help="--count-robust: max frames per train,val,test (0 = all)")
+    ap.add_argument("--standard-split", action="store_true", help="--count-robust: use standard CityStreet 300/200 split (200 train 636..1034, 100 val 1036..1234, 200 test 1236..1634); writes eval_outputs/count_robust_standard/")
+    ap.add_argument("--split-sizes", default=None, help="--count-robust: max frames per train,val,test (-1 = all, 0 = none; default 24,12,16 or -1,-1,-1 with --standard-split)")
     ap.add_argument("--boot", type=int, default=300, help="--count-robust: bootstrap replicates for the stability analysis")
     ap.add_argument("--old-selected", default=os.path.join(OUT_DIR, "count_experiments", "count_exp_selected.json"))
     args = ap.parse_args()
+    if args.cache_zip and not args.no_cache:
+        ensure_cache_bundles(CACHE_DIR, [args.cache_zip])
     ASSOC_TOL = args.assoc_tol
     if (args.density or args.heatmaps) and not args.dist_model:
         args.dist_model = "tsai"

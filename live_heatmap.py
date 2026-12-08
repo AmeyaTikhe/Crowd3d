@@ -72,19 +72,23 @@ def dataset_source(ds, ids):
 
 def video_source(paths, views, skip):
     caps = [cv2.VideoCapture(p) for p in paths]
-    i = 0
-    while True:
-        imgs = {}
-        for v, cap in zip(views, caps):
-            ok, im = cap.read()
-            if not ok:
-                return
-            if im.shape[1] != 2704 or im.shape[0] != 1520:
-                im = cv2.resize(im, (2704, 1520))
-            imgs[v] = im
-        if i % max(1, skip) == 0:
-            yield i, imgs
-        i += 1
+    try:
+        i = 0
+        while True:
+            imgs = {}
+            for v, cap in zip(views, caps):
+                ok, im = cap.read()
+                if not ok:
+                    return
+                if im.shape[1] != 2704 or im.shape[0] != 1520:
+                    im = cv2.resize(im, (2704, 1520))
+                imgs[v] = im
+            if i % max(1, skip) == 0:
+                yield i, imgs
+            i += 1
+    finally:
+        for cap in caps:
+            cap.release()
 
 
 class Live:
@@ -256,8 +260,10 @@ def build_detector(args, ds):
         base["device"] = args.device
     cfg = YoloConfig(**{**base, "conf": ev.SWEEP_MIN})
     tag = ev.cfg_tag(cfg)
+    ev.ensure_cache_bundles(ev.CACHE_DIR)
     os.makedirs(ev.CACHE_DIR, exist_ok=True)
     holder = {}
+    det_lock = threading.Lock()
 
     def path(fid, v):
         return os.path.join(ev.CACHE_DIR, f"{tag}_{fid}_{v}.npz")
@@ -265,39 +271,94 @@ def build_detector(args, ds):
     def cached(fid, v):
         return os.path.exists(path(fid, v))
 
+    def ensure():
+        with det_lock:
+            if "det" not in holder:
+                holder["det"] = PersonDetector(cfg)
+            return holder["det"]
+
     def get_dets(fid, v, img):
-        if cached(fid, v):
-            d = np.load(path(fid, v))
-            return d["boxes"], d["scores"]
-        if "det" not in holder:
-            holder["det"] = PersonDetector(cfg)
-        b, s = holder["det"].detect(img, ds.roi.get(v))
-        np.savez(path(fid, v), boxes=b, scores=s)
+        p = path(fid, v)
+        if os.path.exists(p):
+            try:
+                with np.load(p) as d:
+                    return np.array(d["boxes"]), np.array(d["scores"])
+            except Exception:
+                pass
+        if img is None:
+            raise FileNotFoundError(f"Missing cached detections for frame {fid} {v}: {p}")
+        det = ensure()
+        b, s = det.detect(img, ds.roi.get(v))
+        tmp = os.path.join(ev.CACHE_DIR, f".tmp_{tag}_{fid}_{v}_{os.getpid()}_{threading.get_ident()}.npz")
+        try:
+            np.savez(tmp, boxes=b, scores=s)
+            os.replace(tmp, p)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
         return b, s
 
+    get_dets.ensure = ensure
     return cfg, get_dets, cached
 
 
 def precompute(ds, ids, get_dets, cached):
     todo = [f for f in ids if not all(cached(f, v) for v in ds.cameras)]
-    print(f"{len(ids)} frames selected, {len(todo)} still need detection (the rest are already cached)")
+    print(f"{len(ids)} frames selected, {len(todo)} still need detection (the rest are already cached)", flush=True)
+    if todo:
+        get_dets.ensure()
     t0 = time.time()
+    views = list(ds.cameras)
     for k, fid in enumerate(todo, 1):
         imgs = ds.load_frame_images(fid)
-        for v in ds.cameras:
+        for vi, v in enumerate(views, 1):
+            if not cached(fid, v):
+                print(f"  [{k}/{len(todo)}] detecting frame {fid} {v} ({vi}/{len(views)})...", flush=True)
             get_dets(fid, v, imgs[v])
         el = time.time() - t0
         print(f"[{k}/{len(todo)}] frame {fid} | {el / k:.1f} s per frame | about {(len(todo) - k) * el / k / 60:.0f} min left", flush=True)
 
 
-def run(args, ds, source, get_dets, calib=None, total=0):
+def _configure_cpu_threads():
+    try:
+        cv2.setNumThreads(1)
+    except Exception:
+        pass
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            n = max(1, (os.cpu_count() or 4) - 2)
+            if torch.get_num_threads() > n:
+                torch.set_num_threads(n)
+    except Exception:
+        pass
+
+
+def run(args, ds, source, get_dets, calib=None, total=0, cached=None):
     live = Live(ds, args, get_dets)
     if calib:
         live.calibrate(*calib)
-        print("count correction per camera: " + ", ".join(f"{v} x{s:.2f}" for v, s in live.scale.items()))
+        print("count correction per camera: " + ", ".join(f"{v} x{s:.2f}" for v, s in live.scale.items()), flush=True)
     stop = threading.Event()
     prefetch = getattr(args, "prefetch", 0)
-    q, it = None, None
+    if prefetch > 0:
+        _configure_cpu_threads()
+    q, it, worker_thread = None, None, None
+    prog_lock = threading.Lock()
+    prog = dict(fid=None, view="", vi=0, nv=len(live.views), frame_t0=0.0, is_cached=True)
+
+    def put_q(item):
+        while not stop.is_set():
+            try:
+                q.put(item, timeout=0.2)
+                return True
+            except queue.Full:
+                continue
+        return False
+
     if prefetch > 0:
         q = queue.Queue(maxsize=prefetch)
 
@@ -307,13 +368,24 @@ def run(args, ds, source, get_dets, calib=None, total=0):
                     if stop.is_set():
                         return
                     t0 = time.time()
-                    dets = {v: get_dets(fid, v, imgs[v]) for v in live.views}
-                    q.put((fid, imgs, dets, time.time() - t0))
-                q.put(None)
+                    dets = {}
+                    for vi, v in enumerate(live.views, 1):
+                        if stop.is_set():
+                            return
+                        hit = cached(fid, v) if cached is not None else False
+                        with prog_lock:
+                            prog.update(fid=fid, view=v, vi=vi, nv=len(live.views), frame_t0=t0, is_cached=hit)
+                        dets[v] = get_dets(fid, v, imgs[v])
+                    with prog_lock:
+                        prog.update(fid=None, view="", vi=0, is_cached=True)
+                    if not put_q((fid, imgs, dets, time.time() - t0)):
+                        return
+                put_q(None)
             except Exception as e:
-                q.put(e)
+                put_q(e)
 
-        threading.Thread(target=worker, daemon=True).start()
+        worker_thread = threading.Thread(target=worker, daemon=True)
+        worker_thread.start()
     else:
         def sync_items():
             for fid, imgs in source:
@@ -322,15 +394,19 @@ def run(args, ds, source, get_dets, calib=None, total=0):
 
         it = sync_items()
 
-    state = dict(writer=None, window=not args.no_window, paused=False, fid=0)
-    last = {"canvas": None}
+    state = dict(writer=None, window=not args.no_window, shown=False, paused=False, fid=0)
+    last = {"canvas": None, "wait_msg": None}
 
-    def ui(canvas):
+    def ui(canvas, redraw=True):
         if not state["window"]:
             return False
         try:
-            cv2.imshow("crowd heatmap", canvas)
+            if redraw and canvas is not None:
+                cv2.imshow("crowd heatmap", canvas)
+                state["shown"] = True
             key = cv2.waitKey(1) & 0xFF
+            if state["shown"] and cv2.getWindowProperty("crowd heatmap", cv2.WND_PROP_VISIBLE) < 1:
+                return True
         except cv2.error:
             print("No display available (this OpenCV build has no window support); continuing without a window.")
             state["window"] = False
@@ -341,27 +417,51 @@ def run(args, ds, source, get_dets, calib=None, total=0):
             state["paused"] = not state["paused"]
         if key == ord("m") and args.mode == "auto":
             live.mode = "relative" if live.mode == "absolute" else "absolute"
-        if key == ord("s"):
+        if key == ord("s") and last["canvas"] is not None:
             out = os.path.join(ev.OUT_DIR, f"live_snapshot_{state['fid']}.png")
             os.makedirs(ev.OUT_DIR, exist_ok=True)
-            cv2.imwrite(out, canvas)
+            cv2.imwrite(out, last["canvas"])
             print(f"saved {out}")
         return False
 
-    def waiting_canvas():
+    def wait_message():
+        with prog_lock:
+            fid = prog["fid"]
+            view = prog["view"]
+            vi = prog["vi"]
+            nv = prog["nv"]
+            ft0 = prog["frame_t0"]
+            hit = prog["is_cached"]
+        if fid is not None and not hit:
+            el = max(0, int(time.time() - ft0))
+            return f"detecting frame {fid} ({view} {vi}/{nv}, {el}s) - press q to quit"
+        return "waiting for YOLO detection on the next frame..."
+
+    def waiting_canvas(msg):
         base = last["canvas"].copy() if last["canvas"] is not None else np.zeros((360, 900, 3), np.uint8)
-        text(base, "waiting for YOLO detection on the next frame...", (20, base.shape[0] - 20), 0.8, (80, 220, 255), 2)
+        h = base.shape[0]
+        cv2.rectangle(base, (0, max(0, h - 44)), (base.shape[1], h), (20, 20, 20), -1)
+        text(base, msg, (16, h - 14), 0.75, (80, 220, 255), 2)
         return base
 
     def fetch():
         if q is None:
             nxt = next(it, None)
             return ("end", None) if nxt is None else ("item", nxt)
+        last["wait_msg"] = None
+        last_log_t = time.time()
         while True:
             try:
                 nxt = q.get(timeout=0.05)
             except queue.Empty:
-                if ui(waiting_canvas()):
+                msg = wait_message()
+                redraw = (msg != last["wait_msg"])
+                if redraw:
+                    last["wait_msg"] = msg
+                if time.time() - last_log_t >= 15.0:
+                    print(f"  ... {msg}", flush=True)
+                    last_log_t = time.time()
+                if ui(waiting_canvas(msg) if (redraw and state["window"]) else None, redraw=redraw):
                     return ("quit", None)
                 continue
             if nxt is None:
@@ -372,46 +472,50 @@ def run(args, ds, source, get_dets, calib=None, total=0):
 
     period = 1.0 / args.fps if args.fps > 0 else 0.0
     n, reason = 0, "end of the frames"
-    while True:
-        t0 = time.time()
-        if not state["paused"] or last["canvas"] is None:
-            kind, data = fetch()
-            if kind == "quit":
+    try:
+        while True:
+            t0 = time.time()
+            if not state["paused"] or last["canvas"] is None:
+                kind, data = fetch()
+                if kind == "quit":
+                    reason = "q pressed"
+                    break
+                if kind == "end":
+                    reason = f"reached the end of the {n} frames"
+                    break
+                if kind == "error":
+                    stop.set()
+                    raise data
+                fid, imgs, dets, sec = data
+                canvas = live.step(fid, imgs, dets, sec, idx=n + 1, total=total, buf=q.qsize() if q else 0)
+                if args.display_scale != 1.0:
+                    canvas = cv2.resize(canvas, None, fx=args.display_scale, fy=args.display_scale, interpolation=cv2.INTER_AREA)
+                last["canvas"], state["fid"] = canvas, fid
+                n += 1
+                if n == 1 or n % 10 == 0 or sec >= 2.0:
+                    print(f"frame {fid} shown ({n}{'/' + str(total) if total else ''}) | detection {sec:.1f} s | buffered {q.qsize() if q else 0}", flush=True)
+                if args.save and state["writer"] is None:
+                    state["writer"] = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*"mp4v"), max(args.fps, 1.0), (canvas.shape[1], canvas.shape[0]))
+                if state["writer"] is not None:
+                    state["writer"].write(canvas)
+            if ui(last["canvas"], redraw=True):
                 reason = "q pressed"
                 break
-            if kind == "end":
-                reason = f"reached the end of the {n} frames"
+            if args.max_frames and n >= args.max_frames:
+                reason = "--max-frames reached"
                 break
-            if kind == "error":
-                stop.set()
-                raise data
-            fid, imgs, dets, sec = data
-            canvas = live.step(fid, imgs, dets, sec, idx=n + 1, total=total, buf=q.qsize() if q else 0)
-            if args.display_scale != 1.0:
-                canvas = cv2.resize(canvas, None, fx=args.display_scale, fy=args.display_scale, interpolation=cv2.INTER_AREA)
-            last["canvas"], state["fid"] = canvas, fid
-            n += 1
-            if n == 1 or n % 10 == 0:
-                print(f"frame {fid} shown ({n}{'/' + str(total) if total else ''}) | detection {sec:.1f} s | buffered {q.qsize() if q else 0}", flush=True)
-            if args.save and state["writer"] is None:
-                state["writer"] = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*"mp4v"), max(args.fps, 1.0), (canvas.shape[1], canvas.shape[0]))
-            if state["writer"] is not None:
-                state["writer"].write(canvas)
-        if ui(last["canvas"]):
-            reason = "q pressed"
-            break
-        if args.max_frames and n >= args.max_frames:
-            reason = "--max-frames reached"
-            break
-        rest = period - (time.time() - t0)
-        if rest > 0:
-            time.sleep(rest)
-    stop.set()
-    if state["writer"] is not None:
-        state["writer"].release()
-        print(f"video saved to {args.save}")
-    if state["window"]:
-        cv2.destroyAllWindows()
+            rest = period - (time.time() - t0)
+            if rest > 0:
+                time.sleep(rest)
+    finally:
+        stop.set()
+        if worker_thread is not None:
+            worker_thread.join(timeout=1.0)
+        if state["writer"] is not None:
+            state["writer"].release()
+            print(f"video saved to {args.save}")
+        if state["window"]:
+            cv2.destroyAllWindows()
     print(f"stopped: {reason} | {n} frames shown")
 
 
@@ -425,6 +529,7 @@ def main():
     ap.add_argument("--fps", type=float, default=10.0, help="cap on playback speed; slower if detection is slower")
     ap.add_argument("--prefetch", type=int, default=6, help="frames detected ahead in a background thread (0 = off)")
     ap.add_argument("--precompute", action="store_true", help="detect all selected frames first (with progress and time left), then play")
+    ap.add_argument("--cached-only", action="store_true", help="only play frames whose detections are already cached in eval_cache")
     ap.add_argument("--loop", action="store_true", help="start again when the frames run out")
     ap.add_argument("--conf", type=float, default=0.10)
     ap.add_argument("--point", choices=list(POINT_MODES), default="mid")
@@ -453,21 +558,43 @@ def main():
         ns = types.SimpleNamespace(tune_frames="", n_tune=4, test_frames="", n_test=8)
         tune, _, _ = ev.pick_frames(ds, ns)
         if tune:
-            dets, _ = ev.detect_all(ds, cfg, tune, True)
+            dets = {}
+            for fid in tune:
+                imgs = None
+                for v in ds.cameras:
+                    if cached(fid, v):
+                        try:
+                            dets[(fid, v)] = get_dets(fid, v, None)
+                            continue
+                        except FileNotFoundError:
+                            pass
+                    imgs = imgs or ds.load_frame_images(fid)
+                    dets[(fid, v)] = get_dets(fid, v, imgs[v])
             calib = (tune, dets)
     total = 0
     if args.videos:
+        get_dets.ensure()
         source = video_source(args.videos, list(ds.cameras), args.video_skip)
     else:
         ids = list_frame_ids(ds, args.frames, args.step)
         if not ids:
             sys.exit("No frames found for that range.")
+        if args.cached_only:
+            ids = [f for f in ids if all(cached(f, v) for v in ds.cameras)]
+            if not ids:
+                sys.exit("No cached frames found for that range/model. Run with --precompute or --fast.")
         todo = [f for f in ids if not all(cached(f, v) for v in ds.cameras)]
-        print(f"{len(ids)} frames from {ids[0]} to {ids[-1]}; {len(todo)} of them still need YOLO detection | keys: q quit, space pause, m switch scale, s snapshot")
+        print(f"{len(ids)} frames from {ids[0]} to {ids[-1]}; {len(todo)} of them still need YOLO detection | keys: q quit, space pause, m switch scale, s snapshot", flush=True)
         if args.precompute:
             precompute(ds, ids, get_dets, cached)
         elif todo:
-            print("tip: add --precompute to detect everything first, or --fast for a quicker model")
+            get_dets.ensure()
+            try:
+                import torch
+                if not torch.cuda.is_available() and cfg.use_tiles:
+                    print("note: running tiled YOLO on CPU (~2-3 min per uncached frame). For uninterrupted playback use --precompute, --cached-only, or --fast.", flush=True)
+            except Exception:
+                pass
         total = len(ids)
 
         def make():
@@ -478,7 +605,7 @@ def main():
                 yield from make()
 
         source = looped() if args.loop else make()
-    run(args, ds, source, get_dets, calib, total=0 if args.videos else total)
+    run(args, ds, source, get_dets, calib, total=0 if args.videos else total, cached=None if args.videos else cached)
 
 
 if __name__ == "__main__":

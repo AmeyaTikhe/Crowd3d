@@ -39,8 +39,11 @@ IMG_DIRS  = {
     'view2': r'd:\CrowdDensity\CityStreet\CityStreet_zip\CityStreet\CityStreet\image_frames\camera3',
     'view3': r'd:\CrowdDensity\CityStreet\CityStreet_zip\CityStreet\CityStreet\image_frames\camera4',
 }
-ZONE_SIZE  = 2.0          # metres per grid cell
-SIGMA_PIX  = 40           # pixels — gaussian width for perspective heatmap
+ZONE_SIZE      = 2.0      # metres per grid cell (4.0 m²)
+SUB_CELL       = 0.25     # metres per obstacle sub-cell (8x8 = 64 sub-cells per zone)
+OBS_BLOCK_FRAC = 0.85     # mark whole zone unwalkable only if >= 85% blocked
+MIN_FREE_AREA  = 0.5      # m² floor for per-zone effective density division
+SIGMA_PIX      = 40       # pixels — gaussian width for perspective heatmap
 SIGMA_GND  = 0.8          # metres — gaussian width for BEV density
 THR = {'view1': 0.40, 'view2': 0.70, 'view3': 0.80}
 
@@ -105,36 +108,46 @@ if os.path.exists(obs_path):
 
 print(f"Static obstacle ground polygons: {len(static_obstacle_ground_polys)}")
 
-# ── Helper: build 2m x 2m grid occupancy ──────────────────────────────────────
+# ── Helper: build 2m x 2m grid occupancy with 0.25m fractional obstacle area ──
 def build_zone_grid(person_xy, obs_polys):
     x_bins = np.arange(x0, x1 + ZONE_SIZE, ZONE_SIZE)
     y_bins = np.arange(y0, y1 + ZONE_SIZE, ZONE_SIZE)
     nx_z   = len(x_bins) - 1
     ny_z   = len(y_bins) - 1
+    zone_area = ZONE_SIZE ** 2
 
     H, _, _ = np.histogram2d(person_xy[:, 0] if len(person_xy) else np.array([]),
                               person_xy[:, 1] if len(person_xy) else np.array([]),
                               bins=[x_bins, y_bins])
     H = H.T  # (ny, nx)
 
-    # Obstacle mask — mark cells whose centre is inside any obstacle polygon
-    from matplotlib.path import Path as MplPath
-    obs_mask = np.zeros((ny_z, nx_z), dtype=bool)
-    for poly in obs_polys:
-        path = MplPath(poly)
-        for iy in range(ny_z):
-            for ix in range(nx_z):
-                cx = x_bins[ix] + ZONE_SIZE / 2
-                cy = y_bins[iy] + ZONE_SIZE / 2
-                if path.contains_point((cx, cy)):
-                    obs_mask[iy, ix] = True
+    # Rasterize obstacle polygons onto a fine SUB_CELL (0.25 m) sub-grid so each
+    # 2m x 2m zone gets its exact fractional blocked area instead of all-or-nothing.
+    obs_frac = np.zeros((ny_z, nx_z), dtype=np.float32)
+    if obs_polys:
+        from matplotlib.path import Path as MplPath
+        n_sub = max(1, int(round(ZONE_SIZE / SUB_CELL)))
+        sub_step = ZONE_SIZE / n_sub
+        sx = x_bins[0] + (np.arange(nx_z * n_sub) + 0.5) * sub_step
+        sy = y_bins[0] + (np.arange(ny_z * n_sub) + 0.5) * sub_step
+        gx, gy = np.meshgrid(sx, sy)
+        sub_pts = np.column_stack([gx.ravel(), gy.ravel()])
+        blocked = np.zeros(len(sub_pts), dtype=bool)
+        for poly in obs_polys:
+            blocked |= MplPath(poly).contains_points(sub_pts)
+        blocked_2d = blocked.reshape(ny_z, n_sub, nx_z, n_sub)
+        obs_frac = blocked_2d.mean(axis=(1, 3)).astype(np.float32)
 
-    area_free = np.sum(~obs_mask) * (ZONE_SIZE ** 2)
-    area_obs  = np.sum(obs_mask)  * (ZONE_SIZE ** 2)
+    free_area    = zone_area * (1.0 - obs_frac)
+    obs_mask     = obs_frac >= OBS_BLOCK_FRAC
+    zone_density = np.where(obs_mask, 0.0, H / np.maximum(free_area, MIN_FREE_AREA))
+
+    area_free = float(free_area.sum())
+    area_obs  = float((zone_area * obs_frac).sum())
     n_people  = len(person_xy) if len(person_xy) else 0
     eff_dens  = n_people / max(area_free, 1.0)
 
-    return H, obs_mask, x_bins, y_bins, area_free, area_obs, eff_dens
+    return H, obs_mask, obs_frac, free_area, zone_density, x_bins, y_bins, area_free, area_obs, eff_dens
 
 # ── Helper: perspective heatmap overlay ───────────────────────────────────────
 def make_view_heatmap(img_bgr, boxes, scores, thr):
@@ -270,10 +283,10 @@ def draw_frame(fid, fig=None, axes=None):
 
     # ── BEV: 2m x 2m discrete zone grid ──────────────────────────────────
     ax_g = axes[4]
-    H, obs_mask, x_bins, y_bins, area_free, area_obs, eff_dens = build_zone_grid(
+    H, obs_mask, obs_frac, free_area, zone_density, x_bins, y_bins, area_free, area_obs, eff_dens = build_zone_grid(
         fused, static_obstacle_ground_polys)
 
-    max_density = H.max() / (ZONE_SIZE ** 2) if H.max() > 0 else 1.0
+    max_density = float(zone_density.max()) if zone_density.size and zone_density.max() > 0 else 1.0
     norm_cap = max(max_density, 2.0)  # min scale 2.0 ppl/m² so colours are meaningful
 
     patches_free = []
@@ -290,8 +303,7 @@ def draw_frame(fid, fig=None, axes=None):
                 patches_obs.append(rect)
             else:
                 patches_free.append(rect)
-                dens = H[iy, ix] / (ZONE_SIZE ** 2)
-                colors_free.append(dens / max(norm_cap, 1e-6))
+                colors_free.append(zone_density[iy, ix] / max(norm_cap, 1e-6))
 
     # Free zones — colour-coded blue->red
     if patches_free:
@@ -319,11 +331,11 @@ def draw_frame(fid, fig=None, axes=None):
         ax_g.scatter(fused[:, 0], fused[:, 1],
                      c='white', s=6, alpha=0.6, zorder=6)
 
-    # Draw obstacle polygons boundary
+    # Draw obstacle polygons (shaded footprint + dashed orange border)
     for poly in static_obstacle_ground_polys:
-        p = Polygon(poly, closed=True, fill=False, edgecolor='#ff6600',
-                    linewidth=1.5, linestyle='--', zorder=7)
-        ax_g.add_patch(p)
+        p_fill = Polygon(poly, closed=True, facecolor='#1a1a1a', edgecolor='#ff6600',
+                         linewidth=1.5, linestyle='--', alpha=0.65, zorder=7)
+        ax_g.add_patch(p_fill)
         cx, cy = poly.mean(axis=0)
         ax_g.text(cx, cy, 'OBJ', color='#ff6600', fontsize=6,
                   ha='center', va='center', zorder=8, fontweight='bold')

@@ -21,7 +21,7 @@ fuse_views_covariance(per_view)   -> fused_xy, n_views, mean_score
 from __future__ import annotations
 
 import itertools
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -335,7 +335,8 @@ def fuse_views_covariance(
     per_view: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
     chi2_gate: float = CHI2_95,
     merge_method: str = "precision",
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    return_details: bool = False,
+):
     """Fuse detections from multiple camera views using Mahalanobis gating.
 
     Implements a greedy sequential Hungarian matching strategy identical in
@@ -359,11 +360,20 @@ def fuse_views_covariance(
         Maximum allowed squared Mahalanobis distance for a cross-camera match
         (default 5.991 = chi2(0.95, df=2)).
 
+    merge_method : str
+        ``"precision"`` (default) or ``"arithmetic"``.
+
+    return_details : bool
+        If True, also return a list of per-cluster metadata dicts containing
+        ``views``, ``scores``, ``max_score``, ``mean_score``, ``sum_score``,
+        ``nv``, and ``Sigma`` (used by fusion-first cluster acceptance).
+
     Returns
     -------
     fused_xy   : ndarray, shape (M, 2)   fused ground positions
     n_views    : ndarray, shape (M,)     number of cameras that contributed
     mean_score : ndarray, shape (M,)     mean detection confidence
+    details    : list[dict]              only returned when return_details=True
     """
     # --- filter each view to valid detections only -------------------------
     views: Dict[str, dict] = {}
@@ -378,11 +388,12 @@ def fuse_views_covariance(
         }
 
     if len(views) == 0:
-        return (
+        empty = (
             np.zeros((0, 2), dtype=float),
             np.zeros(0, dtype=int),
             np.zeros(0, dtype=float),
         )
+        return (*empty, []) if return_details else empty
 
     view_names = list(views.keys())
 
@@ -396,10 +407,12 @@ def fuse_views_covariance(
         first = order[0]
         clusters = [
             {
-                'xy':    views[first]['xy'][i].copy(),
-                'Sigma': views[first]['Sigma'][i].copy(),
-                'score': float(views[first]['scores'][i]),
-                'nv':    1,
+                'xy':     views[first]['xy'][i].copy(),
+                'Sigma':  views[first]['Sigma'][i].copy(),
+                'score':  float(views[first]['scores'][i]),
+                'scores': [float(views[first]['scores'][i])],
+                'views':  [first],
+                'nv':     1,
             }
             for i in range(len(views[first]['xy']))
         ]
@@ -416,11 +429,14 @@ def fuse_views_covariance(
             if Nc == 0:
                 # No existing clusters — seed from this camera
                 for i in range(Nd):
+                    s_i = float(vdata['scores'][i])
                     clusters.append({
-                        'xy':    vdata['xy'][i].copy(),
-                        'Sigma': vdata['Sigma'][i].copy(),
-                        'score': float(vdata['scores'][i]),
-                        'nv':    1,
+                        'xy':     vdata['xy'][i].copy(),
+                        'Sigma':  vdata['Sigma'][i].copy(),
+                        'score':  s_i,
+                        'scores': [s_i],
+                        'views':  [cam_name],
+                        'nv':     1,
                     })
                 continue
 
@@ -452,9 +468,12 @@ def fuse_views_covariance(
                         clusters[r]['xy'], clusters[r]['Sigma'],
                         vdata['xy'][c],    vdata['Sigma'][c],
                     )
+                s_c = float(vdata['scores'][c])
                 clusters[r]['xy']    = pf
                 clusters[r]['Sigma'] = Sf
-                clusters[r]['score'] = (clusters[r]['score'] + float(vdata['scores'][c])) / 2.0
+                clusters[r]['scores'].append(s_c)
+                clusters[r]['views'].append(cam_name)
+                clusters[r]['score'] = float(np.mean(clusters[r]['scores']))
                 clusters[r]['nv']   += 1
                 total_matched_dist  += float(D2[r, c])
                 matched_rows.add(r)
@@ -463,11 +482,14 @@ def fuse_views_covariance(
             # Unmatched detections from this camera become new clusters
             for i in range(Nd):
                 if i not in matched_cols:
+                    s_i = float(vdata['scores'][i])
                     clusters.append({
-                        'xy':    vdata['xy'][i].copy(),
-                        'Sigma': vdata['Sigma'][i].copy(),
-                        'score': float(vdata['scores'][i]),
-                        'nv':    1,
+                        'xy':     vdata['xy'][i].copy(),
+                        'Sigma':  vdata['Sigma'][i].copy(),
+                        'score':  s_i,
+                        'scores': [s_i],
+                        'views':  [cam_name],
+                        'nv':     1,
                     })
 
         return clusters, total_matched_dist
@@ -485,14 +507,89 @@ def fuse_views_covariance(
 
     # --- pack results -------------------------------------------------------
     if not best_clusters:
-        return (
+        empty = (
             np.zeros((0, 2), dtype=float),
             np.zeros(0, dtype=int),
             np.zeros(0, dtype=float),
         )
+        return (*empty, []) if return_details else empty
 
     fused_xy   = np.array([c['xy']    for c in best_clusters])    # (M, 2)
     n_views    = np.array([c['nv']    for c in best_clusters], dtype=int)
     mean_score = np.array([c['score'] for c in best_clusters])
 
-    return fused_xy, n_views, mean_score
+    if not return_details:
+        return fused_xy, n_views, mean_score
+
+    details = [
+        {
+            'views':      tuple(c['views']),
+            'scores':     tuple(c['scores']),
+            'max_score':  float(max(c['scores'])),
+            'mean_score': float(c['score']),
+            'sum_score':  float(sum(c['scores'])),
+            'nv':         int(c['nv']),
+            'Sigma':      c['Sigma'],
+        }
+        for c in best_clusters
+    ]
+    return fused_xy, n_views, mean_score, details
+
+
+def filter_fused_clusters(
+    fused_xy: np.ndarray,
+    n_views: np.ndarray,
+    mean_score: np.ndarray,
+    details: List[dict],
+    single_thr: Dict[str, Optional[float]],
+    multi_thr: float = 0.0,
+    multi_metric: str = "mean",
+    three_view_thr: float = 0.0,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Post-fusion cluster acceptance filter (fusion-first strategy).
+
+    Instead of discarding low-confidence detections from secondary cameras
+    before fusion, fuse all cameras at a low pre-fusion threshold and then
+    accept clusters based on cross-camera agreement:
+      - 3-view clusters: kept if metric >= three_view_thr
+      - 2-view clusters: kept if metric >= multi_thr
+      - 1-view clusters: kept if originating camera is enabled in single_thr
+        and its confidence >= single_thr[cam]
+
+    Parameters
+    ----------
+    fused_xy, n_views, mean_score, details : outputs from fuse_views_covariance(..., return_details=True)
+    single_thr     : dict mapping view_name -> float threshold or None (drop singletons from that view)
+    multi_thr      : threshold for 2-view clusters (on mean_score or max_score)
+    multi_metric   : ``"mean"`` or ``"max"``
+    three_view_thr : threshold for 3-view clusters (default 0.0 = keep all)
+
+    Returns
+    -------
+    kept_xy, kept_nv, kept_score, keep_mask
+    """
+    M = len(fused_xy)
+    if M == 0:
+        return (
+            np.zeros((0, 2), dtype=float),
+            np.zeros(0, dtype=int),
+            np.zeros(0, dtype=float),
+            np.zeros(0, dtype=bool),
+        )
+
+    keep = np.zeros(M, dtype=bool)
+    score_key = "max_score" if multi_metric == "max" else "mean_score"
+
+    for i, d in enumerate(details):
+        nv = d['nv']
+        if nv >= 3:
+            keep[i] = d[score_key] >= three_view_thr
+        elif nv == 2:
+            keep[i] = d[score_key] >= multi_thr
+        else:
+            cam = d['views'][0]
+            thr = single_thr.get(cam, None)
+            if thr is not None and d['max_score'] >= thr:
+                keep[i] = True
+
+    return fused_xy[keep], n_views[keep], mean_score[keep], keep
