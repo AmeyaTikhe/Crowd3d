@@ -148,7 +148,7 @@ python render_dashboard_video.py
   test = frames 1236-1634 (200 images).
 - **Ground truth:** ground-plane positions (metres) and per-person heights.
 - **Matching:** Hungarian assignment between predictions and ground truth, success radius 1.0 m.
-- **Reported metrics:** count MAE / RMSE / bias, precision / recall / F1, median localisation
+- **Reported metrics:** count MAE / NAE ($\frac{1}{N}\sum |\hat{y}_i - y_i|/y_i$) / RMSE / bias, precision / recall / F1, median localisation
   error, density-map error (global, per-zone, per-pixel).
 - **Splits in the experiments:** `--count-robust` assigns whole contiguous time blocks to
   train / val / test with guard frames dropped around boundaries, and bootstraps over frames.
@@ -163,14 +163,14 @@ Evaluated on the **official CityStreet 300/200 split** via
 all thresholds and the ground-plane crop selected strictly on non-test frames,
 `sigma_cal = 0.20 m`, `chi2_gate = 5.991`, `match_radius = 1.0 m`, outputs in `eval_outputs/count_robust_standard/`):
 
-| Setting | Frames | MAE | RMSE | Bias | Precision | Recall | F1 | Median loc. error (m) |
-|---|---|---|---|---|---|---|---|---|
-| **Fusion-First Covariance** (`pre = 0.10`, keep $\ge 2$-view, `v1 >= 0.15`, drop `v2/v3` singletons) | 200 (1236-1634) | **8.05** | **9.82** | +1.45 | **0.718** | 0.730 | **0.724** | 0.294 |
-| Covariance fusion (`chi2` gate, pre-filter `0.30/0.80/0.80`) | 200 (1236-1634) | 9.54 | 11.34 | **+0.31** | 0.687 | 0.690 | 0.688 | 0.250 |
-| Euclidean fusion (`r = 1.0 m`, pre-filter `0.40/0.80/0.80`) | 200 (1236-1634) | 11.37 | 14.28 | -6.35 | 0.687 | 0.636 | 0.661 | **0.246** |
-| Single camera (best: `view1`, `0.05/off/off`) | 200 (1236-1634) | 14.46 | 16.98 | +12.96 | 0.676 | **0.779** | **0.724** | 0.256 |
+| Setting | Frames | MAE | NAE | RMSE | Bias | Precision | Recall | F1 | Median loc. error (m) |
+|---|---|---|---|---|---|---|---|---|---|
+| **Fusion-First Covariance** (`pre = 0.10`, keep $\ge 2$-view, `v1 >= 0.15`, drop `v2/v3` singletons) | 200 (1236-1634) | **8.05** | **0.103** | **9.82** | +1.45 | **0.718** | 0.730 | **0.724** | 0.294 |
+| Covariance fusion (`chi2` gate, pre-filter `0.30/0.80/0.80`) | 200 (1236-1634) | 9.54 | 0.120 | 11.34 | **+0.31** | 0.687 | 0.690 | 0.688 | 0.250 |
+| Euclidean fusion (`r = 1.0 m`, pre-filter `0.40/0.80/0.80`) | 200 (1236-1634) | 11.37 | 0.130 | 14.28 | -6.35 | 0.687 | 0.636 | 0.661 | **0.246** |
+| Single camera (best: `view1`, `0.05/off/off`) | 200 (1236-1634) | 14.46 | 0.199 | 16.98 | +12.96 | 0.676 | **0.779** | **0.724** | 0.256 |
 
-*(95% bootstrap CIs on test MAE: Fusion-First Covariance `[7.25, 8.83]`, Covariance pre-filter `[8.74, 10.44]`, Euclidean `[10.26, 12.64]`, Single `view1` `[13.26, 15.74]`. Fusion-First Covariance improves all three splits simultaneously over the pre-filtered covariance baseline: Train MAE `8.09 -> 7.68`, Val MAE `16.42 -> 11.96`, Test MAE `9.54 -> 8.05` (`-15.6%`), while lifting Test Precision `0.687 -> 0.718`, Recall `0.690 -> 0.730`, and F1 `0.688 -> 0.724`.)*
+*(95% bootstrap CIs on test MAE: Fusion-First Covariance `[7.25, 8.83]`, Covariance pre-filter `[8.74, 10.44]`, Euclidean `[10.26, 12.64]`, Single `view1` `[13.26, 15.74]`. Fusion-First Covariance improves all three splits simultaneously over the pre-filtered covariance baseline: Train MAE `8.09 -> 7.68` (NAE `0.095 -> 0.088`), Val MAE `16.42 -> 11.96` (NAE `0.165 -> 0.122`), Test MAE `9.54 -> 8.05` (`-15.6%`) and Test NAE `0.120 -> 0.103` (`10.3%`), while lifting Test Precision `0.687 -> 0.718`, Recall `0.690 -> 0.730`, and F1 `0.688 -> 0.724`.)*
 
 ---
 

@@ -1017,12 +1017,13 @@ def eval_counts(ds, pc, frames, cfg, mv, reg, memo):
 def summarize(rows):
     a = np.array(rows, float).reshape(-1, 6)
     if not len(a):
-        return dict(n=0, mae=np.nan, mae_se=np.nan, rmse=np.nan, bias=np.nan, precision=np.nan, recall=np.nan, f1=np.nan)
+        return dict(n=0, mae=np.nan, mae_se=np.nan, nae=np.nan, rmse=np.nan, bias=np.nan, precision=np.nan, recall=np.nan, f1=np.nan)
     err = a[:, 2] - a[:, 1]
     p, r, f1 = prf(a[:, 3].sum(), a[:, 4].sum(), a[:, 5].sum())
     ae = np.abs(err)
+    nae = float((ae / np.maximum(a[:, 1], 1.0)).mean())
     return dict(n=len(a), mae=float(ae.mean()), mae_se=float(ae.std(ddof=1) / np.sqrt(len(a))) if len(a) > 1 else float("nan"),
-                rmse=float(np.sqrt(np.mean(err ** 2))), bias=float(err.mean()), precision=p, recall=r, f1=f1)
+                nae=nae, rmse=float(np.sqrt(np.mean(err ** 2))), bias=float(err.mean()), precision=p, recall=r, f1=f1)
 
 
 def best_over_mv(ds, pc, tune, cfg, reg, memo, log=None, tag=""):
@@ -1416,7 +1417,8 @@ def agg(T, gt, W):
     p = np.divide(tp, tp + fp, out=z(tp), where=(tp + fp) > 0)
     r = np.divide(tp, tp + fn, out=z(tp), where=(tp + fn) > 0)
     f1 = np.divide(2 * p * r, p + r, out=z(p), where=(p + r) > 0)
-    return dict(mae=(np.abs(err) @ W.T) / n, rmse=np.sqrt((err ** 2 @ W.T) / n), bias=(err @ W.T) / n, p=p, r=r, f1=f1)
+    nae = ((np.abs(err) / np.maximum(gt[None, :], 1.0)) @ W.T) / n
+    return dict(mae=(np.abs(err) @ W.T) / n, nae=nae, rmse=np.sqrt((err ** 2 @ W.T) / n), bias=(err @ W.T) / n, p=p, r=r, f1=f1)
 
 
 def pick(score, f1, mask, floor=F1_FLOOR):
@@ -1431,7 +1433,7 @@ def frame_stats(T1, gt, rng, B=2000):
     ae = np.abs(err)
     F = len(ae)
     if F == 0:
-        return dict(n_frames=0, mae=float("nan"), abs_err_sd=float("nan"), mae_se=float("nan"),
+        return dict(n_frames=0, mae=float("nan"), abs_err_sd=float("nan"), mae_se=float("nan"), nae=float("nan"),
                     median_abs=float("nan"), max_abs=float("nan"), top_frame_share=float("nan"),
                     loo_mae_min=float("nan"), loo_mae_max=float("nan"), mae_ci_lo=float("nan"),
                     mae_ci_hi=float("nan"), rmse=float("nan"), bias=float("nan"),
@@ -1440,11 +1442,13 @@ def frame_stats(T1, gt, rng, B=2000):
     p = tp / (tp + fp) if tp + fp else 0.0
     r = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * p * r / (p + r) if p + r else 0.0
+    nae = float((ae / np.maximum(gt, 1.0)).mean())
     loo = [np.delete(ae, i).mean() for i in range(F)] if F > 1 else [ae.mean()]
     boots = rng.randint(0, F, size=(B, F))
     bm = ae[boots].mean(1)
     return dict(n_frames=F, mae=ae.mean(), abs_err_sd=ae.std(ddof=1) if F > 1 else float("nan"),
-                mae_se=ae.std(ddof=1) / np.sqrt(F) if F > 1 else float("nan"), median_abs=float(np.median(ae)), max_abs=ae.max(),
+                mae_se=ae.std(ddof=1) / np.sqrt(F) if F > 1 else float("nan"), nae=nae,
+                median_abs=float(np.median(ae)), max_abs=ae.max(),
                 top_frame_share=ae.max() / ae.sum() if ae.sum() else 0.0, loo_mae_min=min(loo), loo_mae_max=max(loo),
                 mae_ci_lo=float(np.percentile(bm, 2.5)), mae_ci_hi=float(np.percentile(bm, 97.5)), rmse=float(np.sqrt((err ** 2).mean())),
                 bias=err.mean(), err_sd=err.std(ddof=1) if F > 1 else float("nan"), precision=p, recall=r, f1=f1)
@@ -1802,11 +1806,11 @@ def run_robust(ds, base, args, out_dir=None, dets=None, pc=None, vis_fn=camera_v
 
     by = {(r["config"], r["split"]): r for r in srec}
     say("\nRESULTS (every config, same protocol)   [train/val = used for choosing; TEST = held out, evaluated once after the freeze]")
-    say(f"{'config':32s} {'split':5s} | MAE  (sd|e|)  RMSE  bias | Prec  Rec   F1  | maxFrame% LOO-MAE range | boot95% MAE")
+    say(f"{'config':32s} {'split':5s} | MAE  (sd|e|)  NAE    RMSE  bias | Prec  Rec   F1  | maxFrame% LOO-MAE range | boot95% MAE")
     for r_ in roles:
         for s in TERMS:
             x = by[(r_, s)]
-            say(f"{r_:32s} {s:5s} | {x['mae']:5.2f} ({x['abs_err_sd']:5.2f}) {x['rmse']:5.2f} {x['bias']:+6.2f} | {x['precision']:.3f} {x['recall']:.3f} {x['f1']:.3f} | "
+            say(f"{r_:32s} {s:5s} | {x['mae']:5.2f} ({x['abs_err_sd']:5.2f}) {x['nae']:5.3f} {x['rmse']:5.2f} {x['bias']:+6.2f} | {x['precision']:.3f} {x['recall']:.3f} {x['f1']:.3f} | "
                 f"{100 * x['top_frame_share']:5.1f}%   {x['loo_mae_min']:5.2f}-{x['loo_mae_max']:5.2f} | {x['mae_ci_lo']:5.2f}-{x['mae_ci_hi']:5.2f}")
         say()
     ri_rec, ri_e4, ri_a = rec, roles.index("orig E4 selected (view1 off)"), 0

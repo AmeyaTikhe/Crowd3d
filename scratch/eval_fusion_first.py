@@ -184,9 +184,9 @@ def predict_logistic(X, w, mu, sd):
 def fmt_row(name, tr, va, te):
     return (
         f"{name:40s} | "
-        f"Tr MAE {tr['mae']:5.2f} F1 {tr['f1']:.3f} | "
-        f"Va MAE {va['mae']:5.2f} Bias {va['bias']:+6.2f} F1 {va['f1']:.3f} | "
-        f"Te MAE {te['mae']:5.2f} [{te['ci_lo']:5.2f},{te['ci_hi']:5.2f}] "
+        f"Tr MAE {tr['mae']:5.2f} NAE {tr['nae']:.3f} F1 {tr['f1']:.3f} | "
+        f"Va MAE {va['mae']:5.2f} NAE {va['nae']:.3f} Bias {va['bias']:+6.2f} F1 {va['f1']:.3f} | "
+        f"Te MAE {te['mae']:5.2f} [{te['ci_lo']:5.2f},{te['ci_hi']:5.2f}] NAE {te['nae']:.3f} "
         f"RMSE {te['rmse']:5.2f} Bias {te['bias']:+6.2f} "
         f"P {te['precision']:.3f} R {te['recall']:.3f} F1 {te['f1']:.3f} Loc {te['med_loc']:.3f}m"
     )
