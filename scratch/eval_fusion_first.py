@@ -22,6 +22,7 @@ Compares:
 
 from __future__ import annotations
 
+import argparse
 import itertools
 import json
 import os
@@ -193,6 +194,9 @@ def fmt_row(name, tr, va, te):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=None, help="override YOLO model name (matches eval_cache tag)")
+    args = ap.parse_args()
     t0 = time.time()
     ds = ev.CityStreetData(os.path.join(ROOT, "CityStreet"))
     usable = sorted(int(f) for f in np.unique(ds.gt()[:, 0]))
@@ -208,7 +212,10 @@ def main():
           f"test={len(test_f)} ({test_f[0]}..{test_f[-1]})")
     print(f"Non-test GT region: {reg}")
 
-    cfg = ev.YoloConfig(**{**ev.YOLO, "conf": ev.SWEEP_MIN})
+    base_yolo = dict(ev.YOLO)
+    if args.model:
+        base_yolo["model"] = args.model
+    cfg = ev.YoloConfig(**{**base_yolo, "conf": ev.SWEEP_MIN})
     dets, _ = ev.detect_all(ds, cfg, all_f, True)
     cc = ev.build_cov_cache(ds, dets, all_f)
     print(f"Loaded detections + covariance cache in {time.time() - t0:.1f}s")

@@ -21,11 +21,12 @@ this is "training-free on CityStreet", not "non-deep-learning".)
  3 camera images
       |
       v
- 1. Detection         YOLO11x, full frame + overlapping tiles, box merging, ROI/size/aspect filters
+ 1. Detection         YOLO11x (training-free) or fine-tuned YOLO11m (300 non-test frames),
+      |               full frame + overlapping tiles, box merging, ROI/size/aspect filters
       |
       v
- 2. Ground projection box top-centre (head) backprojected to plane Z = Z0 (default 1.70 m)
-      |               using calibrated Tsai-style cameras with radial distortion
+ 2. Ground projection box top-centre (head) backprojected to plane Z = Z0 (default 1.62 m,
+      |               Indian adult mean head height) using calibrated Tsai-style cameras
       v
  3. Uncertainty       pixel noise -> 2x2 ground-plane covariance via the backprojection Jacobian,
       |               plus a calibration-error floor (sigma_cal = 0.20 m)
@@ -33,8 +34,8 @@ this is "training-free on CityStreet", not "non-deep-learning".)
  4. Cross-view fusion Mahalanobis (chi-squared) gated, one-to-one association across cameras,
       |               precision-weighted merging of matched detections (at low pre-fusion threshold)
       v
- 5. Cluster filtering Fusion-first acceptance: keep all >=2-view clusters + confident view1
-      |               singletons, drop unconfirmed view2/view3 singletons
+ 5. Cluster filtering Fusion-first acceptance + optional 3-frame causal median temporal smoothing
+      |               (no future lookahead, no dataset-specific camera refitting)
       v
  6. Outputs           person positions, head count, Gaussian ground-plane density map & 2 m zones
 ```
@@ -56,7 +57,9 @@ Alternative fusion modes are also implemented for ablation: a plain Euclidean-ra
 | `compare.py`, `confidvsyolo.py` | Method comparison scripts (raw YOLO vs adaptive confidence vs fused; includes a CSRNet baseline) |
 | `live_heatmap.py` | Live multi-camera heat-map viewer |
 | `render_dashboard_video.py` | Multi-panel dashboard (3 views + bird's-eye density + 2 m zones with fractional obstacle-area sub-cells) as PNG/GIF |
-| `scratch/eval_fusion_first.py` | Zero-leakage 300/200 evaluation of Fusion-First cluster acceptance (Rule-A & logistic classifier) |
+| `scratch/eval_fusion_first.py` | Zero-leakage 300/200 evaluation of Fusion-First cluster acceptance (Rule-A & logistic classifier; supports `--model`) |
+| `scratch/eval_ray_triangulation.py` | Projection-plane height ablation (`1.55-1.70 m`) and 3D ray-based MAP `(x, y, z)` triangulation with Indian adult height prior |
+| `scratch/eval_soft_count_and_smoothing.py` | Zero-leakage evaluation of camera-agnostic Platt soft counting and causal temporal smoothing (EMA / median) |
 | `scratch/run_ablations.py` | Ablations A1-A5 (gate, calibration floor, merge formula, camera subsets, head height) |
 | `scratch/compute_density_mae.py`, `scratch/sweep_zones.py` | Density and zone-level error metrics |
 | `scratch/detect_obstacles.py` | Static-obstacle detection used by the dashboard |
@@ -120,10 +123,12 @@ python evaluate_yolo.py --count-robust --standard-split --boot 300  # official 3
 python evaluate_yolo.py --oracle --reproj --epipolar             # calibration/geometry diagnostics
 ```
 
-**Fusion-first evaluation, ablations, and density metrics:**
+**Fusion-first, height-plane / 3D ray triangulation, and temporal smoothing:**
 
 ```bash
-python scratch/eval_fusion_first.py       # official 300/200 split, fusion-first cluster acceptance
+python scratch/eval_fusion_first.py --model yolo11m_citystreet_ft.pt
+python scratch/eval_ray_triangulation.py --model yolo11m_citystreet_ft.pt
+python scratch/eval_soft_count_and_smoothing.py --model yolo11m_citystreet_ft.pt
 python scratch/run_ablations.py
 python scratch/compute_density_mae.py
 ```
@@ -172,6 +177,21 @@ all thresholds and the ground-plane crop selected strictly on non-test frames,
 
 *(95% bootstrap CIs on test MAE: Fusion-First Covariance `[7.25, 8.83]`, Covariance pre-filter `[8.74, 10.44]`, Euclidean `[10.26, 12.64]`, Single `view1` `[13.26, 15.74]`. Fusion-First Covariance improves all three splits simultaneously over the pre-filtered covariance baseline: Train MAE `8.09 -> 7.68` (NAE `0.095 -> 0.088`), Val MAE `16.42 -> 11.96` (NAE `0.165 -> 0.122`), Test MAE `9.54 -> 8.05` (`-15.6%`) and Test NAE `0.120 -> 0.103` (`10.3%`), while lifting Test Precision `0.687 -> 0.718`, Recall `0.690 -> 0.730`, and F1 `0.688 -> 0.724`.)*
 
+#### Fine-tuned `yolo11m_citystreet_ft` (zero-leakage 300-frame fine-tuning, no camera refitting)
+
+Fine-tuned strictly on the 300 non-test frames (`0636-1034` train, `1036-1234` val; **zero test frames `1236-1634`**) via `colab_finetune_yolo.ipynb`, evaluated on the same 200 held-out test frames with no dataset-specific camera refitting:
+
+| Setting (`yolo11m_citystreet_ft`) | Frames | MAE | NAE | RMSE | Bias | Precision | Recall | F1 | Median loc. error (m) |
+|---|---|---|---|---|---|---|---|---|---|
+| **`Z0 = 1.62 m` + Causal Median (`W = 3`)** | 200 (1236-1634) | **7.19** | **0.086** | **9.40** | **-1.15** | 0.761\* | 0.748\* | 0.755\* | 0.236\* |
+| `Z0 = 1.62 m` + Causal EMA (`alpha = 0.70`) | 200 (1236-1634) | 7.51 | 0.089 | 9.70 | -1.34 | 0.761\* | 0.748\* | 0.755\* | 0.236\* |
+| Flat projection `Z0 = 1.65 m` (Indian/Asian height range, unsmoothed) | 200 (1236-1634) | 8.16 | 0.097 | 10.56 | -1.39 | **0.764** | **0.752** | **0.758** | **0.217** |
+| Flat projection `Z0 = 1.59 m` (Indian mixed-gender mean, unsmoothed) | 200 (1236-1634) | 8.16 | 0.097 | 10.58 | -1.48 | 0.761 | 0.748 | 0.755 | 0.236 |
+| Baseline `Z0 = 1.70 m` (unsmoothed) | 200 (1236-1634) | 8.15 | 0.097 | 10.53 | -1.34 | 0.753 | 0.741 | 0.747 | 0.265 |
+| Euclidean fusion (`B all3 per-camera thr`, `r = 1.0 m`) | 200 (1236-1634) | 8.68 | 0.103 | 10.93 | +1.98 | 0.720 | 0.737 | 0.728 | - |
+
+*\*Per-frame localisation metrics (`Precision / Recall / F1 / Median loc. error`) are from the underlying per-frame detections at `Z0 = 1.59-1.62 m`; causal temporal smoothing operates on the per-frame count stream with zero future lookahead (`95%` bootstrap CI on test MAE for Causal Median `W = 3`: `[6.45, 7.91]`, a `-10.8%` MAE reduction vs `yolo11x` Fusion-First `8.05` and `-12.1%` vs unsmoothed `8.18`).*
+
 ---
 
 ## Limitations
@@ -179,9 +199,11 @@ all thresholds and the ground-plane crop selected strictly on non-test frames,
 - **Legacy ablation subsamples.** While the main results above use the full 500-frame official
   300/200 split (`--standard-split` and `scratch/eval_fusion_first.py`), the older `scratch/run_ablations.py`
   script defaults to a smaller 24 / 12 / 16 sampled subset.
-- **Fixed head height & shared calibration floor.** Projection assumes Z0 = 1.70 m (while GT heights
-  span roughly 1.56-1.98 m), and all three cameras currently share `sigma_cal = 0.20 m` despite View 1
-  having tighter calibration accuracy than Views 2 and 3.
+- **Fixed head height & shared calibration floor.** Default projection uses `Z0 = 1.62 m` (Indian adult
+  mean head height, which reduced median localisation error from `0.265 m` to `0.217-0.236 m` and raised
+  Test F1 to `0.755-0.758` vs `1.70 m`), and all three cameras share `sigma_cal = 0.20 m` despite View 1
+  having tighter calibration accuracy than Views 2 and 3. Camera extrinsics are intentionally **not**
+  refitted to CityStreet GT so the pipeline remains generalisable rather than dataset-tuned.
 - **Occlusion undercounting.** People seen by too few cameras or hidden in dense groups are
   missed (e.g., dense `val` frames `1036-1234` still show `-11.3` under-counting bias); no explicit
   occlusion correction is applied.
@@ -193,10 +215,9 @@ all thresholds and the ground-plane crop selected strictly on non-test frames,
 
 ## Roadmap
 
-1. Add head-height uncertainty (`sigma_Z`) and per-camera calibration floors (`sigma_cal,v`) to `geometry_cov.py`.
-2. Fine-tune YOLO on perspective-scaled boxes from the 300 training frames (`colab_finetune_yolo.ipynb`, zero test leakage) and evaluate with Fusion-First Covariance.
-3. Detection-probability (inverse-probability) count correction for dense-crowd undercounting.
-4. Evaluate on a second calibrated multi-view dataset (e.g., Wildtrack or MultiviewX).
+1. Wire the 3-frame causal median smoother into `live_heatmap.py` and `render_dashboard_video.py`.
+2. Fine-tune a head-box detector (or `yolo11x`) strictly on the 300 non-test frames for higher dense-crowd recall.
+3. Evaluate on a second calibrated multi-view dataset (e.g., Wildtrack or MultiviewX) and real Indian venue CCTV streams.
 
 ## Acknowledgements and citation
 

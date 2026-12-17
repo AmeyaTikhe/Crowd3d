@@ -1,0 +1,1607 @@
+% !TeX program = pdflatex
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[a4paper,left=1.25in,right=1.0in,top=1.0in,bottom=1.0in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[none]{hyphenat}
+\usepackage{setspace}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{hyperref}
+\usepackage{tabularx}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+
+% Prevent word-splitting hyphenation while keeping line wrapping clean
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\doublehyphendemerits=10000
+\finalhyphendemerits=10000
+\brokenpenalty=10000
+\tolerance=2000
+\emergencystretch=3em
+
+\setstretch{1.30}
+\setlength{\parindent}{15pt}
+\setlength{\parskip}{4pt}
+\setlist[enumerate]{leftmargin=1.8em,itemsep=3pt}
+\setlist[itemize]{leftmargin=1.8em,itemsep=3pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\titleformat{\chapter}[display]{\bfseries\centering\Large}{CHAPTER \thechapter}{8pt}{\Large}
+\titleformat{\section}{\bfseries\Large\raggedright}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\bfseries\normalsize\raggedright}{\thesubsection}{0.8em}{}
+\renewcommand{\contentsname}{Contents}
+\newcommand{\placeholder}[1]{\textbf{[#1]}}
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\captionsetup{font=small,labelfont=bf}
+
+% Clean boxed algorithm environment requiring no extra external packages
+\newenvironment{algobox}[2]{%
+  \begin{figure}[H]
+  \centering
+  \begin{minipage}{0.96\textwidth}
+  \hrule height 1pt
+  \vspace{4pt}
+  \noindent\textbf{Algorithm #1:} #2
+  \vspace{4pt}
+  \hrule height 0.5pt
+  \vspace{5pt}
+  \small
+  \setstretch{1.15}
+}{%
+  \vspace{4pt}
+  \hrule height 1pt
+  \end{minipage}
+  \end{figure}
+}
+
+\begin{document}
+
+% -------------------- COVER PAGE --------------------
+\begin{titlepage}
+\centering
+\vspace*{5mm}
+\includegraphics[height=27mm]{figures/vjti_logo.png}\\[7mm]
+{\Large\bfseries VEERMATA JIJABAI TECHNOLOGICAL INSTITUTE}\\[3pt]
+{\large MUMBAI, MAHARASHTRA -- 400019}\\[3pt]
+{\normalsize Academic Year 2026--2027}\\[17mm]
+{\large A Project Report on}\\[8mm]
+{\Large\bfseries Wide Area Crowd Detection System}\\[17mm]
+{\large Submitted By}\\[5mm]
+\begin{tabular}{ll}
+Mr. Ameya Tikhe & 231090072\\
+Ms. Jaanhavi Hate & 241091905\\
+Mr. Shreeprasad Joshi & 241090906\\
+Mr. Deep Halde & 241090908\\
+Mr. Vainatey Suryawanshi & 231090067\\
+\end{tabular}\\[15mm]
+{\large Department of Electronics and Telecommunication Engineering}\\[4mm]
+{\large Guided by}\\[3mm]
+{\large\bfseries Dr. Rajesh Patil}
+\vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+\chapter*{Acknowledgements}
+We extend our sincere appreciation to our project supervisor, Dr. Rajesh Patil, Department of Electronics and Telecommunication Engineering, Veermata Jijabai Technological Institute (VJTI), Mumbai, for his continuous mentorship, constructive reviews and technical direction during the development of the \textit{Wide Area Crowd Detection System}. His insights sharpened our understanding of multi-camera calibration, ground-plane projection, uncertainty propagation, statistical fusion and disciplined experimental benchmarking.
+
+We also convey our gratitude to the Head of the Department and the faculty of the Department of Electronics and Telecommunication Engineering for providing the institutional resources and academic atmosphere needed to execute this study. In addition, we gratefully acknowledge the creators of the CityStreet multi-view crowd benchmark and the broader computer-vision research community whose open algorithms, evaluation protocols and tooling informed our engineering design.
+
+Lastly, we recognise the collaborative effort of every team member across data handling, software architecture, algorithmic ablation, experimental validation, dashboard visualisation and technical documentation.
+
+\chapter*{Declaration}
+We hereby affirm that this report reflects our original engineering work and comprehension of the project entitled \textit{Wide Area Crowd Detection System}. All external concepts, algorithms, datasets and published figures referenced herein have been duly credited according to academic conventions. Throughout this report, we maintain a clear distinction between verified source-code behaviour, recorded evaluation artifacts from the local project workspace, code-audit observations and proposed future enhancements.
+
+We also confirm that no experimental numbers or project records have been fabricated or selectively altered. Wherever comparative benchmarks from published literature are discussed, differences in supervision level, input resolution, evaluation region and annotation convention are explicitly disclosed. We accept that any breach of academic integrity is subject to institutional disciplinary action.
+
+\vspace{14mm}
+\begin{tabular}{p{0.43\textwidth}p{0.43\textwidth}}
+Ameya Tikhe & Jaanhavi Hate\\
+231090072 & 241091905\\[13mm]
+Shreeprasad Joshi & Deep Halde\\
+241090906 & 241090908\\[13mm]
+Vainatey Suryawanshi &\\
+231090067 &
+\end{tabular}
+
+\vspace{8mm}
+\noindent\begin{tabular}{@{}l@{}}Place: Veermata Jijabai Technological Institute, Mumbai.\\Date: \end{tabular}
+
+\chapter*{Certificate}
+This is to certify that Ameya Tikhe (231090072), Jaanhavi Hate (241091905), Shreeprasad Joshi (241090906), Deep Halde (241090908) and Vainatey Suryawanshi (231090067), undergraduate students pursuing the Bachelor of Technology (B.Tech.) degree in Electronics and Telecommunication Engineering at Veermata Jijabai Technological Institute, Mumbai, have successfully completed the project titled \textit{Wide Area Crowd Detection System} during the academic session 2026--2027 under my supervision.
+
+\vspace{20mm}
+\noindent\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+Dr. Rajesh Patil & \\
+\textbf{Project Guide} & \textbf{External Examiner} \\
+\end{tabularx}
+
+\vspace{18mm}
+\noindent\begin{minipage}[t]{\textwidth}
+\textbf{Head of Department}, Electronics and Telecommunication Engineering
+\end{minipage}
+
+\vspace{12mm}
+\noindent\begin{tabular}{@{}l@{}}Place: Veermata Jijabai Technological Institute, Mumbai.\\Date: \end{tabular}
+
+\clearpage
+\chapter*{Abstract}
+\begingroup
+\small
+\setstretch{1.06}
+\setlength{\parskip}{2pt}
+The Wide Area Crowd Detection System is a calibrated multi-camera vision framework engineered to estimate pedestrian counts, recover explicit metric ground-plane locations and map spatial crowd density across wide urban streetscapes. Operating on three synchronised camera streams from the CityStreet benchmark, the pipeline runs a frozen, COCO-pretrained YOLO11x detector using combined full-frame and overlapping-tile passes without fine-tuning on the target dataset. Each predicted bounding box is back-projected onto a unified world frame by intersecting the viewing ray through its upper-centre head anchor with a horizontal plane at an assumed stature of 1.70 m using a Tsai-style camera model with iterative quartic radial-distortion inversion.
+
+To reconcile duplicate observations across viewpoints without relying on heavy appearance re-identification networks, the codebase implements both fixed-radius Euclidean association and an uncertainty-aware probabilistic framework. In the latter, bounding-box anchor noise proportional to box width and height is propagated through a central-difference back-projection Jacobian and augmented with a 0.20 m calibration uncertainty floor to yield depth- and angle-dependent anisotropic covariance ellipses. Cross-camera pairs are associated via one-to-one Hungarian assignment across all camera permutations under a two-degree-of-freedom chi-squared Mahalanobis gate (5.991) and merged through information-form precision weighting. A Fusion-First cluster acceptance layer decouples association from confidence thresholding: detections from all views are first fused at a low confidence floor (0.10), after which candidate clusters are retained or rejected according to multi-view geometric consensus and per-camera singleton thresholds. Complementary modules implement an L2-regularised 12-feature logistic cluster classifier, physics-informed covariance extensions, temporal ground-plane Kalman filtering, Gaussian density estimation, 2 m Level-of-Service zone analysis with fractional 0.25 m obstacle sub-cells and a five-panel animated dashboard.
+
+On the official CityStreet 300/200 chronological benchmark (partitioned with zero test leakage into 200 training, 100 validation and 200 held-out test frames), Fusion-First covariance fusion achieves a held-out test mean absolute error (MAE) of 8.055 (95\% bootstrap CI 7.25--8.83), normalised absolute error (NAE) of 0.103, RMSE of 9.82, F1 score of 0.724 and median localisation error of 0.294 m. This outperforms pre-filtered covariance fusion (MAE 9.54, NAE 0.120), Euclidean fusion (MAE 11.37, NAE 0.130), the strongest single-camera baseline (MAE 14.46, NAE 0.199) and published supervised Detection+ReID baselines on CityStreet (MAE 17.48) while requiring zero target-scene detector training.
+
+\textbf{Keywords:} Wide-area crowd detection, multi-camera localisation, YOLO11x, CityStreet, camera calibration, ground-plane back-projection, covariance propagation, Mahalanobis gating, Fusion-First cluster acceptance, spatial density mapping.
+\endgroup
+
+\clearpage
+\tableofcontents
+
+\clearpage
+\begingroup
+\small
+\setstretch{1.02}
+\setlength{\cftbeforeloftitleskip}{0pt}
+\setlength{\cftafterloftitleskip}{6pt}
+\setlength{\cftbeforelottitleskip}{10pt}
+\setlength{\cftafterlottitleskip}{6pt}
+\setlength{\cftparskip}{0pt}
+\listoffigures
+{\let\clearpage\relax
+\listoftables}
+\endgroup
+
+\clearpage
+\chapter*{List of Abbreviations}
+\begin{longtable}{p{0.22\textwidth}p{0.70\textwidth}}
+AI & Artificial Intelligence\\
+AP & Average Precision\\
+BEV & Bird's-Eye View\\
+CI & Confidence Interval\\
+CNN & Convolutional Neural Network\\
+FN & False Negative\\
+FOV & Field of View\\
+FP & False Positive\\
+FPS & Frames Per Second\\
+F1 & Harmonic Mean of Precision and Recall\\
+GAME & Grid Average Mean Absolute Error\\
+GP-CKF & Ground-Plane Constant-Velocity Kalman Filter\\
+GT & Ground Truth\\
+HDF5 & Hierarchical Data Format Version 5\\
+IoS & Intersection over Smaller Box\\
+IoU & Intersection over Union\\
+LOO & Leave-One-Out\\
+LOS & Level of Service\\
+MAE & Mean Absolute Error\\
+MODA & Multi-Object Detection Accuracy\\
+MODP & Multi-Object Detection Precision\\
+MVCC & Multi-View Crowd Counting\\
+NAE & Normalised Absolute Error\\
+NMS & Non-Maximum Suppression\\
+ReID & Person Re-Identification\\
+RMSE & Root Mean Squared Error\\
+ROI & Region of Interest\\
+TP & True Positive\\
+VIA & VGG Image Annotator\\
+YOLO & You Only Look Once\\
+\end{longtable}
+
+\clearpage
+\pagenumbering{arabic}
+
+% ==================== CHAPTER 1 ====================
+\chapter{Introduction}
+
+\section{Background and Motivation}
+Large pedestrian gatherings are a recurring feature of modern urban life across railway concourses, transit interchanges, commercial boulevards, civic plazas, open-air markets and major religious or sporting festivals. Within these wide environments, total occupancy and local spatial crowding fluctuate continuously over short time horizons. A crowd of one hundred pedestrians may disperse safely across a broad intersection during off-peak intervals, yet compress rapidly into hazardous high-density pockets near crosswalk signals, transit entrances, barricades or narrow footpaths during peak surges. Reporting only a single aggregate headcount therefore omits the most operationally critical information: planners, architects and site operators also need to know \textit{where} people are concentrated, \textit{how} density evolves across zones and \textit{how} static street furniture or parked vehicles reduce effective walkable surface area.
+
+Closed-circuit television (CCTV) networks offer an economical, passive sensing infrastructure already deployed across many public venues. However, single-camera crowd analysis suffers from three fundamental geometric bottlenecks:
+\begin{enumerate}
+\item \textbf{Limited Field of View (FOV):} A single wide-angle lens rarely covers an entire urban intersection or long concourse without severe peripheral distortion.
+\item \textbf{Perspective Foreshortening:} Distant pedestrians subtend very few pixels on the image sensor, causing standard object detectors to lose fine spatial cues and suffer sharp recall collapse.
+\item \textbf{Line-of-Sight Occlusion:} Foreground pedestrians, buses, trees, signposts and architectural pillars frequently obscure people standing behind them from any single vantage point.
+\end{enumerate}
+
+Observing the same physical streetscape from multiple synchronised, overlapping camera viewpoints mitigates all three limitations. An individual obscured by a bus or foreground cluster in one camera feed often stands clearly in view from an oblique secondary camera, while a person positioned far from one lens may lie closer to another. Yet transitioning from single-view to multi-view sensing introduces a central correspondence problem: detections captured from distinct camera angles must be mapped into a shared physical coordinate frame and reconciled so that every visible individual is counted \textit{exactly once}. If cross-view association is overly strict, duplicate detections survive unmerged and inflate the crowd count; if it is overly permissive, distinct neighbouring pedestrians collapse into one cluster and under-count the crowd.
+
+The \textit{Wide Area Crowd Detection System} addresses these challenges on three synchronised street-level views from the CityStreet benchmark. Rather than training a scene-specific black-box density regressor that requires laborious per-scene 2D/3D head annotations, the system investigates how far an off-the-shelf pretrained detector (\code{yolo11x.pt}) can be pushed when paired with high-resolution tiled inference, calibrated Tsai-style ground-plane projection, analytical first-order covariance propagation, Mahalanobis-gated Hungarian matching and a decoupled Fusion-First cluster acceptance stage.
+
+\section{Significance of Multi-Camera Crowd Monitoring}
+Translating raw multi-camera video streams into metric bird's-eye person coordinates and spatial density fields provides tangible analytical value for urban mobility research, station layout evaluation and congestion monitoring. Unlike scalar count estimators, a metric ground-plane representation allows analysts to identify persistent bottlenecks, inspect how pedestrian trajectories interact with crosswalks and static obstacles, and quantify local occupancy in physically meaningful units of persons per square metre.
+
+Multi-view observation is especially advantageous in dense outdoor intersections where occlusion geometry changes substantially with azimuth and elevation angle. As verified quantitatively in Chapter 4 of this report, combining three calibrated CityStreet views raises the union ground-truth detection recall from 67.2\% (for the strongest individual camera) to 88.2\%—a +21.0 percentage-point coverage gain—while cross-camera geometric agreement elevates track precision from 28.4\% for unverified single-view detections to 71.2\% for two-view clusters and 85.1\% for three-view clusters.
+
+At the same time, quantitative outputs from vision prototypes require disciplined interpretation. High estimated static density does not by itself constitute a certified public-safety alarm. Operational crowd safety depends equally on walking velocity, counter-flow turbulence, exit throughput, barrier layout and measurement uncertainty. The system documented in this report is therefore positioned explicitly as an interpretable research and engineering prototype for wide-area detection, metric localisation and spatial density mapping rather than a certified life-safety instrument.
+
+\section{Literature Review}
+Automated crowd analysis spans multidisciplinary research across computer vision, surveillance engineering and crowd-management systems. To position the Wide Area Crowd Detection System rigorously within current scholarship, this review synthesises five core studies from the project's literature corpus alongside foundational survey and detector references.
+
+\subsection{Crowd Detection, Monitoring and Management Taxonomy}
+Al-Shaery et al. \cite{alshaery2020survey} present an in-depth survey organising crowd research into three sequential stages: crowd detection, crowd monitoring and tracking, and proactive crowd management supported by decision support systems (DSS). They distinguish between \textit{direct} monitoring approaches (such as wearable RFID, Bluetooth beacons or per-person tracking, which provide individual granularity but struggle under heavy occlusion or deployment friction) and \textit{indirect} holistic approaches (such as video-based density estimation or thermography, which scale to dense scenes at the cost of individual localisation). Crucially, Al-Shaery et al. emphasise that stand-alone single-view visual sensors degrade sharply under occlusion and scale changes, and conclude that hybrid multi-technique pipelines integrating detection, spatial monitoring and operator-facing visualisation remain under-explored in the literature \cite{alshaery2020survey}.
+
+From a deep-learning perspective, Gao et al. \cite{gao2025survey} categorise modern visual crowd counting into detection-centred pipelines, direct count regression and continuous density-map estimation. While detection-centred methods recover explicit person coordinates and natural interpretability, their recall drops when distant targets fall below detector resolution or overlap heavily. Conversely, density-regression CNNs handle extreme crowding effectively but surrender discrete per-person localisation and rely heavily on scene-specific labelled training data \cite{gao2025survey}.
+
+\subsection{Calibrated Multi-View Density-Regression Networks}
+Zhang and Chan pioneered deep multi-view crowd counting on wide-area urban scenes and introduced the CityStreet benchmark \cite{zhang2019wide,zhang2022wide}. Their framework projects single-view feature maps or density maps onto a shared ground plane at an assumed average head height (1.75 m) via a differentiable Spatial Transformer sampling layer, then fuses aligned multi-view representations to regress a scene-level ground-plane density map. In their extended journal study \cite{zhang2022wide}, they evaluate three primary neural fusion architectures—Late Fusion with projection normalisation, Na\"ive Early Fusion, and Multi-View Multi-Scale Early Fusion with learnable scale selection and a rotation-selection module (MVMS/MVMSR)—achieving CityStreet test MAEs of 8.06 (Late Fusion), 7.36 (MVMS) and 6.98 (MVMSR).
+
+Importantly for our work, Zhang and Chan \cite{zhang2022wide} also benchmark a detection-based multi-view counting baseline (\textit{Detection+ReID}) combining a CityStreet-trained Faster R-CNN detector with Circle2020 person re-identification and top-centre projection. That baseline attains a CityStreet MAE of 17.48 (NAE 0.193) at just 0.3 FPS; even when supplied with ground-truth bounding boxes, ReID matching still yields 10.7 MAE, leading the authors to note that occlusion and cross-view appearance shifts severely hinder traditional detection-plus-ReID pipelines. Subsequent work by Zhang et al. \cite{zhang2021cvcs} introduced the synthetic Cross-View Cross-Scene (CVCS) dataset to study generalisation across unseen camera layouts and calibration noise.
+
+\subsection{3D Transformer Architectures for Multi-View Counting}
+Mo et al. \cite{mo2024countformer} proposed \textit{CountFormer}, a 3D multi-view crowd counting transformer designed to relax the flat ground-plane assumption and fixed-camera constraints of earlier CNN fusion networks. CountFormer discretises the 3D scene into a learnable voxel query volume, embeds camera intrinsic and extrinsic parameters into both image features and volume queries, lifts multi-view features into 3D space via deformable cross-view attention, and aggregates multi-view volumes using learned semantic-plus-geometric attention weights. CountFormer sets strong supervised state-of-the-art counting accuracy, reaching 4.72 MAE (0.058 NAE) on CityStreet and 4.79 MAE on CVCS \cite{mo2024countformer}. However, the authors explicitly highlight two real-world deployment barriers in their conclusion: CountFormer requires labor-intensive 3D head-point annotations for training, and its multi-scale 3D transformer architecture incurs substantial computational resource consumption. Furthermore, like MVMS/MVMSR, CountFormer predicts a continuous density volume rather than discrete per-person coordinates or per-detection uncertainty bounds.
+
+\subsection{Calibration-Free and Weakly-Supervised Multi-View Methods}
+To reduce calibration and annotation overhead, two recent studies explore calibration-free multi-view architectures from complementary angles:
+\begin{itemize}
+\item \textbf{WSCF-MVCC (Li et al., 2025) \cite{li2025wscf}:} Proposes a weakly-supervised, calibration-free multi-view crowd counting network that eliminates test-time camera calibration by predicting inter-view homographies and view-matching weight maps, while supervising the single-view counting branch with scalar image-level counts and a multi-scale regional ranking loss instead of full point density maps. On CityStreet, WSCF-MVCC achieves 7.28 MAE (fully supervised SVCC) and 7.40 MAE (weakly supervised SVCC-S). Nevertheless, WSCF-MVCC still requires target-scene count labels and cross-view head-correspondence homography supervision during training, and its output is strictly a \textit{scalar scene count}—producing neither a metric ground-plane density map nor individual person positions.
+\item \textbf{CaMuViD (Daryani et al., 2025) \cite{daryani2025camuvid}:} Introduces a calibration-free multi-view pedestrian detector built on an InternImage deformable-convolution backbone and a Cascaded R-CNN head. Instead of projecting features onto a bird's-eye ground plane via calibration matrices, CaMuViD trains fully connected networks to estimate learnable feature projection and back-projection matrices, fusing multi-view representations and outputting refined 2D bounding boxes directly inside each camera's image plane. Evaluated on Wildtrack and MultiviewX, CaMuViD reaches 95.0\% and 96.5\% MODA (97.4\% and 98.3\% F1). However, CaMuViD requires multi-view training on target datasets, operates purely in 2D image space without metric BEV coordinates, and explicitly notes in its conclusion that cross-camera person association and tracking are left for future work \cite{daryani2025camuvid}.
+\end{itemize}
+
+\subsection{Positioning of the Wide Area Crowd Detection System}
+Tables 1.1 and 1.2 summarise the surveyed literature and contrast key technical capabilities against the Wide Area Crowd Detection System. Rather than competing with supervised 3D transformers on raw in-domain CityStreet MAE, this project explores an orthogonal, practically important engineering question: \textit{how accurately can a frozen, off-the-shelf person detector (YOLO11x \cite{ultralyticsyolo11}) perform wide-area multi-view counting, metric ground-plane localisation and spatial density mapping when equipped with calibrated geometry, analytical Jacobian covariance propagation and Fusion-First cluster acceptance—without any target-scene neural network training?}
+
+\begin{table}[H]
+\centering
+\caption{Summary of core literature informing the Wide Area Crowd Detection System}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.24\textwidth}p{0.31\textwidth}X}
+\toprule
+Study & Core contribution & Relevance and gap addressed\\
+\midrule
+Al-Shaery et al. (2020) \cite{alshaery2020survey} & Survey of crowd detection, monitoring and management DSS & Highlights single-view occlusion limits and the lack of integrated detection-to-visualisation pipelines.\\
+Zhang \& Chan (2019, 2022) \cite{zhang2019wide,zhang2022wide} & CityStreet benchmark, MVMS/MVMSR CNNs and Det+ReID baseline & Establishes CityStreet protocol; shows Det+ReID struggles (17.48 MAE), motivating principled geometric fusion.\\
+Zhang et al. (2021) \cite{zhang2021cvcs} & Cross-View Cross-Scene (CVCS) multi-view counting & Examines generalisation across camera geometries and calibration perturbations.\\
+Mo et al. (2024) \cite{mo2024countformer} & CountFormer 3D multi-view counting transformer & Achieves 4.72 MAE on CityStreet but requires costly 3D head annotations and heavy 3D voxel compute.\\
+Li et al. (2025) \cite{li2025wscf} & WSCF-MVCC weakly-supervised calibration-free counting & Reaches 7.28--7.40 MAE without test calibration, but needs scene count/matching training and outputs scalar counts only.\\
+Daryani et al. (2025) \cite{daryani2025camuvid} & CaMuViD calibration-free image-space multi-view detector & Achieves 95.0\% MODA on Wildtrack in 2D image space, but requires training and omits cross-view BEV association.\\
+Gao et al. (2025) \cite{gao2025survey} & Deep-learning crowd counting survey & Frames trade-offs between detection-based localisation and density-map regression.\\
+Ultralytics (2024) \cite{ultralyticsyolo11} & YOLO11 object detection architecture and API & Provides the frozen COCO-pretrained \code{yolo11x.pt} backbone used in our pipeline.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Capability and paradigm comparison between literature methods and our system}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.19\textwidth}p{0.12\textwidth}p{0.12\textwidth}p{0.13\textwidth}p{0.13\textwidth}X}
+\toprule
+Method & Target-scene training & Needs test calibration & Discrete BEV $(X,Y)$ & Uncertainty / LOS zones & CityStreet MAE (context)\\
+\midrule
+MVMSR \cite{zhang2022wide} & Yes (2D+3D) & Yes & No & No & 6.98 (supervised)\\
+Det+ReID \cite{zhang2022wide} & Yes (boxes) & Yes & Yes & No & 17.48 (0.3 FPS)\\
+CountFormer \cite{mo2024countformer} & Yes (3D pts) & Yes & No & No & 4.72 (supervised)\\
+WSCF-MVCC \cite{li2025wscf} & Yes (weak) & No & No (scalar) & No & 7.28 / 7.40\\
+CaMuViD \cite{daryani2025camuvid} & Yes (boxes) & No & No (2D only) & No & N/A (Wildtrack)\\
+\textbf{Ours (Fusion-First)} & \textbf{No (Rule-A)} & Yes & \textbf{Yes} & \textbf{Yes} & \textbf{8.055} (training-free)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Research Gap and Problem Statement}
+Synthesising the surveyed literature reveals four concrete technical gaps that directly motivate this project:
+\begin{enumerate}
+\item \textbf{Dependence on Scene-Specific Annotations:} Supervised multi-view networks (MVMS, MVMSR, CountFormer, WSCF-MVCC, CaMuViD) all require annotated training frames from the target domain—often involving expensive 2D/3D head-point or bounding-box labelling. Practical urban deployments frequently lack labelled training data for every newly instrumented intersection.
+\item \textbf{Severe Degradation of Traditional Detection-Based Multi-View Counting:} Prior detection-based multi-view baselines on CityStreet (such as Zhang and Chan's Detection+ReID at 17.48 MAE) suffer heavily from missed far-field detections, appearance-matching failures under occlusion, and naive fixed-radius ground-plane association that ignores depth-dependent projection distortion.
+\item \textbf{Absence of Unified Localisation, Uncertainty and Spatial Safety Outputs:} Density regressors and scalar counters cannot report individual metric coordinates or per-detection uncertainty ellipses, whereas image-space detectors like CaMuViD do not perform cross-camera ground-plane fusion or obstacle-aware zone density mapping.
+\item \textbf{Evaluation Rigour and Leakage Discipline:} Multi-camera surveillance sequences exhibit strong temporal correlation across adjacent frames. Tuning confidence thresholds or evaluation regions on test frames—or judging models by count MAE alone without precision/recall/F1—can mask severe false-positive/false-negative cancellation.
+\end{enumerate}
+
+The core problem addressed by the Wide Area Crowd Detection System is therefore: \textit{given three synchronised, calibrated street-level camera streams and a frozen general-purpose person detector, estimate accurate scene-level crowd counts, explicit metric ground-plane coordinates, anisotropic localisation uncertainties and obstacle-aware spatial density maps while preventing test-set leakage and rigorously auditing every algorithmic component.}
+
+\section{Objectives and Scope of the Project}
+The primary engineering and research objectives of this project are:
+\begin{enumerate}
+\item To analyse perspective foreshortening, radial distortion, occlusion patterns and cross-camera complementarity across the three calibrated views of the CityStreet benchmark.
+\item To deploy a frozen COCO-pretrained YOLO11x detector using combined full-frame (1280 px) and overlapping tiled (1024 px, 25\% overlap) inference with edge-cut removal and IoU/IoS box merging to recover small far-field pedestrians.
+\item To implement Tsai-style calibrated head-anchor back-projection with Newton-Raphson quartic radial-distortion inversion and closed-form ray-plane intersection onto $Z_0 = 1.70\text{ m}$.
+\item To formulate and implement first-order numerical Jacobian covariance propagation with a calibration uncertainty floor ($\sigma_{\text{cal}} = 0.20\text{ m}$), Mahalanobis chi-squared gating ($\chi^2_{0.95,2} = 5.991$), permutation-search Hungarian association and information-form precision-weighted merging.
+\item To develop and benchmark Fusion-First cluster acceptance—comparing training-free geometric consensus rules (Rule-A) against a 12-feature L2-regularised logistic cluster classifier (Rule-B)—and investigate physics-informed covariance extensions and temporal ground-plane Kalman filtering (GP-CKF).
+\item To evaluate all methods under the official CityStreet 300/200 chronological split (200 train / 100 val / 200 held-out test) with strict zero-leakage parameter freezing, bootstrap confidence intervals, leave-one-out stability checks, crop sensitivity analysis and five controlled ablation studies (A1--A5).
+\item To build interpretable ground-plane Gaussian density maps, $2\text{ m} \times 2\text{ m}$ Level-of-Service (LOS) zone grids with $0.25\text{ m}$ fractional obstacle sub-cells, live heatmap viewing and five-panel animated dashboards.
+\item To conduct a transparent reproducibility audit documenting verified local execution artifacts, codebase portability issues and concrete pathways for future improvement.
+\end{enumerate}
+
+The scope covers offline multi-frame benchmarking, ablation studies, still-image inference, live heatmap visualisation and dashboard video rendering on the CityStreet dataset as implemented in the \code{Crowd3d-main} workspace. Certified real-time public-safety alerting and hardware edge deployment lie outside the current scope.
+
+\section{Major Contributions and Organisation of the Report}
+This project delivers an end-to-end, interpretable wide-area crowd detection and localisation framework with the following verified contributions:
+\begin{itemize}
+\item \textbf{Uncertainty-Aware Geometric Fusion:} Replaces isotropic fixed-radius Euclidean clustering with anisotropic Jacobian-propagated ground-plane covariance ellipses, Mahalanobis gating and precision-weighted Gaussian merging.
+\item \textbf{Fusion-First Cluster Acceptance:} Demonstrates empirically that decoupling low-threshold association (\code{pre=0.10}) from post-fusion consensus filtering reduces held-out CityStreet test MAE from 9.54 to 8.055 (NAE 0.103, F1 0.724), cutting detection-based multi-view counting error by over 50\% relative to published Detection+ReID baselines without target-scene detector training.
+\item \textbf{Comprehensive Zero-Leakage Benchmarking and Ablations:} Documents full 12-configuration chronological benchmarks, camera complementarity statistics, scale-stratified recall diagnostics, five ablation studies (A1--A5), physics-informed covariance trials and temporal GP-CKF experiments.
+\item \textbf{Spatial Density and Obstacle-Aware Dashboard:} Integrates perspective heatmaps, continuous BEV Gaussian density fields and $2\text{ m}$ LOS zone grids with fractional sub-cell obstacle handling.
+\end{itemize}
+
+The remainder of this report is organised as follows. Chapter 2 develops the complete mathematical foundations of tiled detection, Tsai camera calibration, ray-plane back-projection, Jacobian covariance propagation, information-form Mahalanobis fusion, density mapping and evaluation metrics. Chapter 3 details the CityStreet dataset, zero-leakage split protocol, Fusion-First acceptance rules, GP-CKF formulation, software module architecture and dashboard engineering. Chapter 4 presents the verified software audit, complementarity diagnostics, full 12-configuration benchmarks, Fusion-First results, ablations A1--A5, physics-covariance and GP-CKF studies, and comparative literature analysis. Chapter 5 summarises major findings, limitations and future scope, while Appendix A documents complete hyperparameters, refitted calibration matrices, CLI instructions and the reproducibility checklist.
+
+% ==================== CHAPTER 2 ====================
+\chapter{Theoretical Background of Multi-Camera Crowd Counting}
+
+\section{Crowd Counting and Density Estimation}
+Automated crowd counting aims to infer the number and spatial distribution of pedestrians inside a monitored physical region $\Omega \subset \mathbb{R}^2$. In computer vision, two primary mathematical formulations dominate the field \cite{gao2025survey}:
+
+\subsection{Detection-Based Counting}
+A detection-based system maps an input image $I$ to a discrete set of $N$ predicted person bounding boxes $B = \{b_1, b_2, \ldots, b_N\}$, where each box $b_i = (x_{1,i}, y_{1,i}, x_{2,i}, y_{2,i}, s_i)$ encodes pixel corners and a confidence score $s_i \in [0,1]$. The image-level headcount is simply the cardinality of the surviving set:
+\begin{equation}
+\widehat{C}_{\text{image}} = |B| = N.
+\end{equation}
+In a multi-camera setting, detections from views $v \in \{1, \ldots, V\}$ are mapped onto $\Omega$ and grouped into $K$ scene-level clusters $\{\bm{p}_1, \ldots, \bm{p}_K\}$, giving the scene count $\widehat{C}_{\text{scene}} = K$. Counting errors decompose transparently into missed pedestrians (false negatives, FN), spurious background detections (false positives, FP) and cross-view association failures (unmerged duplicates or erroneous over-merges).
+
+\subsection{Continuous Density-Map Estimation}
+Density-regression methods instead represent scene occupancy as a continuous, non-negative density function $D(x,y) \geq 0$ defined over $\Omega$. Integrating $D(x,y)$ over any sub-region $R \subseteq \Omega$ yields the expected occupancy within $R$:
+\begin{equation}
+\widehat{C}(R) = \iint_{R} D(x,y)\,dx\,dy.
+\end{equation}
+On a discrete grid with square cell spacing $\Delta$ (metres per cell), the integral is approximated by a Riemann sum over cell centres $(x_r, y_c)$:
+\begin{equation}
+\widehat{C}(R) \approx \Delta^2 \sum_{(x_r, y_c) \in R} D(x_r, y_c),
+\end{equation}
+where $D(x_r, y_c)$ carries physical units of $\text{persons}/\text{m}^2$. While end-to-end density CNNs bypass bounding-box extraction and perform strongly in extreme crowds, they require dense scene-specific training annotations and cannot directly output discrete pedestrian coordinates or per-person localisation uncertainty. The Wide Area Crowd Detection System adopts a hybrid detection-to-density architecture: it first recovers explicit metric coordinates $\{\bm{p}_k\}_{k=1}^K$ via calibrated multi-view fusion, and then converts those discrete coordinates into a continuous Gaussian-smoothed density surface $D(x,y)$.
+
+\section{Object Detection and YOLO11x}
+Modern single-stage object detectors formulate localisation and classification as dense spatial regression over multi-scale feature pyramids in one forward pass. Our system employs the Ultralytics YOLO11 extra-large architecture (\code{yolo11x.pt}) \cite{ultralyticsyolo11}, pretrained on MS COCO and filtered exclusively to class ID 0 (\code{person}). In the default pipeline, all neural weights remain frozen without fine-tuning on CityStreet.
+
+Given candidate detections with confidence scores $s_i \in [0,1]$, confidence thresholding retains boxes satisfying:
+\begin{equation}
+s_i \geq \tau_v,
+\end{equation}
+where $\tau_v$ may be shared across cameras or tuned per camera view $v$. Spatial redundancy between overlapping boxes $A$ and $B$ is measured using both Intersection over Union (IoU) and Intersection over Smaller Box (IoS):
+\begin{equation}
+\mathrm{IoU}(A,B) = \frac{|A \cap B|}{|A \cup B|}, \qquad
+\mathrm{IoS}(A,B) = \frac{|A \cap B|}{\min(|A|, |B|)}.
+\end{equation}
+Standard Non-Maximum Suppression (NMS) removes lower-scoring boxes exceeding an IoU threshold ($\tau_{\text{NMS}} = 0.55$). However, when merging detections across a full-frame pass and zoomed overlapping tiles, a partial-body box from one pass may sit entirely inside a full-body box from another pass, producing a moderate IoU but a very high IoS. Incorporating the combined merge criterion $\mathrm{IoU} > 0.50 \lor \mathrm{IoS} > 0.85$ prevents double-counting nested boxes without suppressing adjacent distinct pedestrians.
+
+\section{High-Resolution Tiled Inference}
+CityStreet cameras capture frames at $W \times H = 2704 \times 1520$ pixels. Resizing the entire frame to a single detector input resolution (such as 1280 pixels along the longer axis) downscales pixels by a factor of $2704 / 1280 \approx 2.11\times$, shrinking distant pedestrians whose original bounding-box height is 30--50 pixels down to roughly 14--24 pixels—below the effective receptive resolution of standard COCO detectors.
+
+Overlapping tiled inference preserves native pixel resolution by partitioning the image into square tiles of width $T$ with fractional overlap $\alpha \in (0, 1)$, yielding a nominal sliding stride:
+\begin{equation}
+S = T(1 - \alpha).
+\end{equation}
+With the project defaults $T = 1024\text{ px}$ and $\alpha = 0.25$, the stride is $S = 768\text{ px}$, covering a $2704 \times 1520$ frame with a $4 \times 2$ tile grid (final tiles anchored flush to the right and bottom image boundaries so no edge strip is missed). Each tile detection $(x_1', y_1', x_2', y_2')$ is mapped back to full-frame pixel coordinates by adding the tile origin $(o_x, o_y)$.
+
+A subtle artefact of tiled inference is \textit{border truncation}: a pedestrian bisected by an internal tile boundary generates a partial-body box flush against the tile edge. Because the overlapping neighbouring tile observes the same pedestrian cleanly in its interior, any tiled box whose edge lies within a cut margin $m_{\text{cut}} = 6\text{ px}$ of an \textit{interior} tile boundary (i.e., not the outer frame border) is discarded prior to merging. Algorithm 1 formalises the complete multi-pass detection and merging routine verified in \code{crowd3d/crowd3d\_all.py}.
+
+\begin{algobox}{1}{High-Resolution Full-Frame and Overlapping-Tile Person Detection}
+\textbf{Input:} Synchronised RGB frame $I \in \mathbb{R}^{H \times W \times 3}$; frozen detector $\mathcal{D}$ (\code{yolo11x.pt}); full size $L_{\text{full}} = 1280$; tile size $T = 1024$; overlap $\alpha = 0.25$; cut margin $m_{\text{cut}} = 6$; thresholds $\tau_{\text{conf}}, \tau_{\text{IoU}} = 0.50, \tau_{\text{IoS}} = 0.85$.\\
+\textbf{Output:} Filtered full-frame bounding boxes $\mathcal{B} = \{(x_1, y_1, x_2, y_2, s)\}$.
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+\item Run full-frame inference $\mathcal{B}_{\text{full}} \leftarrow \mathcal{D}(I, \text{imgsz}=L_{\text{full}}, \text{cls}=0, \text{conf}=\tau_{\text{conf}})$.
+\item Generate tile origins $\mathcal{O} = \{(o_x, o_y)\}$ with stride $S = T(1-\alpha)$, clamping final tiles to $W-T$ and $H-T$.
+\item Initialise $\mathcal{B}_{\text{tile}} \leftarrow \emptyset$.
+\item \textbf{for each} $(o_x, o_y) \in \mathcal{O}$ \textbf{do}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Crop sub-image $I_{\text{crop}} \leftarrow I[o_y : o_y+T,\; o_x : o_x+T]$.
+  \item Predict $\mathcal{B}_{\text{loc}} \leftarrow \mathcal{D}(I_{\text{crop}}, \text{imgsz}=T, \text{cls}=0, \text{conf}=\tau_{\text{conf}})$.
+  \item Discard any box touching an interior tile edge within $m_{\text{cut}}$ pixels (\code{drop\_cut\_boxes}).
+  \item Translate surviving boxes by $(o_x, o_y)$ and append to $\mathcal{B}_{\text{tile}}$.
+\end{enumerate}
+\item \textbf{end for}
+\item Concatenate $\mathcal{B}_{\text{all}} \leftarrow \mathcal{B}_{\text{full}} \cup \mathcal{B}_{\text{tile}}$ and sort by descending confidence $s$.
+\item Greedily suppress any lower-scoring box $b_j$ with $\mathrm{IoU}(b_i, b_j) > \tau_{\text{IoU}}$ or $\mathrm{IoS}(b_i, b_j) > \tau_{\text{IoS}}$ (\code{merge\_boxes}).
+\item Apply geometric filters: box height $h \geq 14\text{ px}$ and aspect ratio $h/w \in [0.8, 8.0]$.
+\item Apply binary camera ROI mask at bottom-centre foot pixel $((x_1+x_2)/2, y_2)$ and return $\mathcal{B}$.
+\end{enumerate}
+\end{algobox}
+
+\section{Camera Calibration and Coordinate Systems}
+Mapping 2D image detections onto a metric 3D world ground plane requires a calibrated geometric model for each camera \cite{tsai1987}. Let $\bm{X}_w = [X, Y, Z]^T$ denote a 3D world point (in millimetres inside the Tsai calibration parameters, converted to metres for ground-plane analysis). Rigid extrinsic transformation via rotation matrix $R \in SO(3)$ and translation vector $\bm{t} \in \mathbb{R}^3$ maps $\bm{X}_w$ into camera coordinates $\bm{X}_c = [X_c, Y_c, Z_c]^T$:
+\begin{equation}
+\bm{X}_c = R\bm{X}_w + \bm{t}.
+\end{equation}
+Under ideal perspective projection with focal length $f$, the undistorted sensor-plane coordinates $(x_u, y_u)$ are:
+\begin{equation}
+x_u = f\frac{X_c}{Z_c}, \qquad y_u = f\frac{Y_c}{Z_c}.
+\end{equation}
+
+\subsection{Radial Distortion and Newton-Raphson Inversion}
+Wide-angle street surveillance lenses exhibit non-negligible radial barrel distortion. Following the Tsai camera model implemented in \code{crowd3d/crowd3d\_all.py}, distorted sensor coordinates $(x_d, y_d)$ relate to pixel coordinates $(u, v)$ through principal point $(c_x, c_y)$, sensor pixel pitches $(d_{px}, d_{py})$ and horizontal uncertainty scale factor $s_x$:
+\begin{equation}
+x_d = \frac{(u - c_x)\, d_{px}}{s_x}, \qquad y_d = (v - c_y)\, d_{py}.
+\end{equation}
+Let $r_d = \sqrt{x_d^2 + y_d^2}$ and $r_u = \sqrt{x_u^2 + y_u^2}$. Under a quartic radial distortion law with coefficients $(\kappa_1, \kappa_2)$, forward distortion satisfies:
+\begin{equation}
+r_d = r_u \left(1 + \kappa_1 r_u^2 + \kappa_2 r_u^4\right) \triangleq g(r_u).
+\end{equation}
+During back-projection, $(x_d, y_d)$ is observed and $r_u$ must be recovered by inverting $g(r_u) = r_d$. Because $g(r_u)$ is a quintic polynomial in $r_u$ without a convenient closed-form inverse, \code{Camera.backproject\_ground()} solves $g(r_u) - r_d = 0$ via iterative Newton-Raphson updates initialised at $r_u^{(0)} = r_d$:
+\begin{equation}
+r_u^{(k+1)} = r_u^{(k)} - \frac{r_u^{(k)}\bigl(1 + \kappa_1 (r_u^{(k)})^2 + \kappa_2 (r_u^{(k)})^4\bigr) - r_d}{1 + 3\kappa_1 (r_u^{(k)})^2 + 5\kappa_2 (r_u^{(k)})^4}.
+\end{equation}
+Once converged, the undistorted sensor coordinates are recovered by radial scaling $(x_u, y_u) = (r_u / r_d)\,(x_d, y_d)$, defining the normalised camera-frame ray direction $\bm{d}_c = [x_u/f,\, y_u/f,\, 1]^T$.
+
+\subsection{Closed-Form Ray-Plane Intersection}
+To intersect the viewing ray with a horizontal world plane at fixed height $Z = Z_0$, recall that $\bm{X}_c = Z_c \bm{d}_c = R\bm{X}_w + \bm{t}$. Writing $R = [r_{ij}]_{3\times 3}$ and eliminating the unknown depth $Z_c = r_{31}X + r_{32}Y + r_{33}Z_0 + t_3$ from the first two rows yields a $2 \times 2$ linear system in the unknown ground-plane coordinates $(X, Y)$:
+\begin{equation}
+\begin{bmatrix}
+r_{11} - \tilde{x}\,r_{31} & r_{12} - \tilde{x}\,r_{32} \\
+r_{21} - \tilde{y}\,r_{31} & r_{22} - \tilde{y}\,r_{32}
+\end{bmatrix}
+\begin{bmatrix} X \\ Y \end{bmatrix}
+=
+\begin{bmatrix}
+\tilde{x}(r_{33}Z_0 + t_3) - (r_{13}Z_0 + t_1) \\
+\tilde{y}(r_{33}Z_0 + t_3) - (r_{23}Z_0 + t_2)
+\end{bmatrix},
+\end{equation}
+where $\tilde{x} = x_u / f$ and $\tilde{y} = y_u / f$. Checking $Z_c > 0$ verifies that the intersection lies strictly in front of the camera optical centre. This exact analytical back-projection avoids iterative 3D ray marching and executes in vectorised NumPy operations across all detections simultaneously.
+
+\section{Ground-Plane Projection and Multi-Ray Triangulation}
+Selecting which bounding-box point to back-project strongly affects localisation accuracy in crowded street scenes. For a bounding box $(x_1, y_1, x_2, y_2)$, three anchor conventions are implemented in \code{boxes\_to\_ground()}:
+\begin{itemize}
+\item \textbf{Head anchor (default):} $\bm{p}_{\text{head}} = ((x_1 + x_2)/2,\; y_1)$ back-projected onto $Z_0 = 1.70\text{ m}$.
+\item \textbf{Feet anchor:} $\bm{p}_{\text{feet}} = ((x_1 + x_2)/2,\; y_2)$ back-projected onto $Z = 0.0\text{ m}$.
+\item \textbf{Mid-body anchor:} $\bm{p}_{\text{mid}} = ((x_1 + x_2)/2,\; (y_1 + y_2)/2)$ back-projected onto $Z = Z_0 / 2$.
+\end{itemize}
+In dense street crowds, pedestrian lower bodies are routinely occluded by foreground crowds and vehicles, causing $y_2$ (the predicted box bottom) to drift upward and back-project metres behind the true foot position. Heads remain visible far more consistently, making the top-centre head anchor the default projection mode—mirroring CityStreet's own head-point annotation protocol \cite{zhang2022wide}.
+
+\subsection{Height-Offset Sensitivity Analysis}
+Projecting a head pixel onto a constant plane $Z_0 = 1.70\text{ m}$ introduces a deterministic geometric displacement whenever a pedestrian's true stature $Z_{\text{true}}$ differs from $Z_0$ (in CityStreet, ground-truth head heights span approximately $1.56\text{ m}$ to $1.98\text{ m}$). If the camera ray meets the horizontal plane at depression angle $\theta$ and azimuth $\phi$, the resulting horizontal projection error along the viewing ray has magnitude:
+\begin{equation}
+\|\Delta \bm{p}_{\text{height}}\|_2 = \frac{|Z_{\text{true}} - Z_0|}{\tan\theta}.
+\end{equation}
+For a nearby pedestrian viewed steeply ($\theta = 45^\circ$), a $0.15\text{ m}$ stature deviation causes only $0.15\text{ m}$ ground shift. For a distant pedestrian viewed at a shallow grazing angle ($\theta = 10^\circ$), the identical $0.15\text{ m}$ height deviation produces a $0.85\text{ m}$ radial displacement along the camera ray (Figure 2.1). This anisotropic, range-dependent error geometry directly motivates covariance-aware fusion over fixed-radius Euclidean clustering.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.0, >=Latex, font=\small]
+  % Ground plane
+  \draw[thick] (0,0) -- (11.5,0) node[right] {Ground ($Z=0$)};
+  % Assumed head plane
+  \draw[dashed, blue!70!black] (0,1.7) -- (11.5,1.7) node[right] {Assumed $Z_0=1.70\text{ m}$};
+  % Camera position
+  \node[draw, fill=gray!15, rounded corners=2pt, minimum width=1.4cm, minimum height=0.7cm] (cam) at (1.0,4.2) {Camera};
+  % Pedestrian (taller than 1.70m)
+  \draw[very thick, green!50!black] (6.2,0) -- (6.2,2.15);
+  \fill[green!50!black] (6.2,2.15) circle (2.5pt) node[above right] {True head ($Z_{\text{true}}$)};
+  % Ray from camera through true head to Z0 plane
+  \draw[thick, red!75!black, ->] (cam.south east) -- (6.2,2.15) -- (8.05,1.7);
+  \fill[red!75!black] (8.05,1.7) circle (2.5pt);
+  \draw[dotted, thick, red!75!black] (8.05,1.7) -- (8.05,0);
+  \draw[dotted, thick, green!50!black] (6.2,0) -- (6.2,-0.35);
+  \draw[dotted, thick, red!75!black] (8.05,0) -- (8.05,-0.35);
+  % Error bracket
+  \draw[<->, thick, red!75!black] (6.2,-0.25) -- (8.05,-0.25) node[midway, below] {$\Delta p = |Z_{\text{true}}-Z_0|/\tan\theta$};
+  % Angle arc
+  \draw[gray!70!black] (7.2,1.7) arc (180:166:0.85);
+  \node[font=\footnotesize] at (6.9,1.88) {$\theta$};
+  % Distance label
+  \draw[<->, gray] (1.0,-0.8) -- (6.2,-0.8) node[midway, below] {Horizontal range $d$};
+\end{tikzpicture}
+\caption{Geometric mechanism of height-offset projection error along the camera viewing ray when true pedestrian stature $Z_{\text{true}}$ departs from the assumed plane $Z_0 = 1.70\text{ m}$.}
+\end{figure}
+
+For diagnostic completeness, \code{crowd3d/crowd3d\_all.py} also implements multi-ray 3D triangulation (\code{fuse\_pixels}), which searches candidate heights $Z \in [1.3, 2.1]\text{ m}$ to minimise the dispersion among rays from two or more views. Because single-view detections cannot be triangulated and secondary-camera recall is sparse in CityStreet, fixed-height back-projection paired with covariance propagation remains the primary operational path.
+
+\section{First-Order Uncertainty Propagation}
+A predicted bounding box $(x_1, y_1, x_2, y_2)$ is a noisy measurement of a pedestrian's true head projection. Larger boxes in the foreground naturally exhibit larger pixel-level edge jitter, whereas smaller boxes in the background exhibit tighter pixel variance but far higher back-projection sensitivity.
+
+\subsection{Pixel-Domain Covariance Model}
+In \code{geometry\_cov.py}, horizontal and vertical pixel uncertainties of the top-centre anchor $\bm{u} = [u, v]^T = [(x_1+x_2)/2,\; y_1]^T$ are modelled as independent zero-mean Gaussian noise proportional to bounding-box width $w = x_2 - x_1$ and height $h = y_2 - y_1$:
+\begin{equation}
+\sigma_u = \alpha_x w = 0.05w, \qquad \sigma_v = \beta_y h = 0.08h,
+\end{equation}
+yielding the diagonal $2 \times 2$ pixel covariance matrix:
+\begin{equation}
+\Sigma_{uv} = \begin{bmatrix} \sigma_u^2 & 0 \\ 0 & \sigma_v^2 \end{bmatrix}.
+\end{equation}
+The vertical coefficient $\beta_y = 0.08$ exceeds $\alpha_x = 0.05$ because the upper box edge $y_1$ varies more strongly with hairstyle, headwear, posture and partial top-edge padding than the horizontal centre $u_c$.
+
+\subsection{Numerical Jacobian and Ground-Plane Covariance}
+Let $\bm{f}_v(\bm{u}; Z_0) : \mathbb{R}^2 \to \mathbb{R}^2$ denote the nonlinear back-projection mapping of camera $v$ from pixel coordinates $\bm{u} = (u, v)$ to metric ground-plane coordinates $\bm{p} = (X, Y)$ at height $Z_0$. Performing a first-order Taylor expansion around $\bm{u}$ gives:
+\begin{equation}
+\bm{f}_v(\bm{u} + \delta\bm{u}; Z_0) \approx \bm{f}_v(\bm{u}; Z_0) + J_v(\bm{u})\,\delta\bm{u},
+\end{equation}
+where $J_v(\bm{u}) = \partial(X, Y)/\partial(u, v) \in \mathbb{R}^{2\times 2}$ is the local back-projection Jacobian. Because $\bm{f}_v$ includes iterative quartic radial-distortion inversion, \code{jacobian\_backproject()} evaluates $J_v$ numerically via central finite differences with pixel step $\varepsilon_{\text{pix}} = 2.0\text{ px}$:
+\begin{equation}
+J_v(:,1) = \frac{\bm{f}_v(u+\varepsilon_{\text{pix}}, v) - \bm{f}_v(u-\varepsilon_{\text{pix}}, v)}{2\varepsilon_{\text{pix}}}, \qquad
+J_v(:,2) = \frac{\bm{f}_v(u, v+\varepsilon_{\text{pix}}) - \bm{f}_v(u, v-\varepsilon_{\text{pix}})}{2\varepsilon_{\text{pix}}}.
+\end{equation}
+Propagating $\Sigma_{uv}$ through $J_v$ yields the image-noise ground covariance $J_v \Sigma_{uv} J_v^T$. However, pixel noise alone underestimates true world-plane error because real camera extrinsics carry residual calibration offsets across overlapping views. Adding an isotropic calibration uncertainty floor $\sigma_{\text{cal}}^2 I$ ($\sigma_{\text{cal}} = 0.20\text{ m}$) and Tikhonov regularisation $\epsilon I$ ($\epsilon = 10^{-4}$) produces the complete $2 \times 2$ ground-plane covariance:
+\begin{equation}
+\Sigma_{xy} = J_v \Sigma_{uv} J_v^T + (\sigma_{\text{cal}}^2 + \epsilon)I.
+\end{equation}
+
+\subsection{Anisotropic Ellipse Geometry and Physics-Informed Extension}
+Spectral decomposition $\Sigma_{xy} = Q \operatorname{diag}(\lambda_1, \lambda_2) Q^T$ ($\lambda_1 \geq \lambda_2 > 0$) reveals the physical meaning of $\Sigma_{xy}$. Because vertical pixel perturbations $\delta v$ move the viewing ray steeply along the line of sight, the principal eigenvector $\bm{q}_1$ aligns closely with the horizontal camera viewing ray, while the minor eigenvector $\bm{q}_2$ lies perpendicular to the ray (Figure 2.2). Consequently, two cameras observing the same pedestrian from nearly orthogonal angles generate intersecting elongated ellipses whose fused posterior covariance shrinks tightly in \textit{both} directions.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.05, >=Latex, font=\small]
+  % Axes
+  \draw[->, gray] (-1.0,0) -- (8.8,0) node[right] {$X$ (m)};
+  \draw[->, gray] (0,-0.8) -- (0,4.8) node[above] {$Y$ (m)};
+  % Camera 1 ray & ellipse
+  \node[draw, fill=blue!8, rounded corners=2pt, font=\footnotesize] (c1) at (0.8,0.6) {View 1};
+  \draw[dashed, blue!60] (c1) -- (4.8,2.6);
+  \begin{scope}[shift={(4.4,2.4)}, rotate=26.5]
+    \draw[thick, blue!80!black, fill=blue!12, fill opacity=0.45] (0,0) ellipse (1.35cm and 0.42cm);
+    \fill[blue!80!black] (0,0) circle (2pt);
+  \end{scope}
+  \node[blue!80!black, font=\footnotesize] at (2.8,2.55) {$\bm{p}_1, \Sigma_1$};
+  % Camera 2 ray & ellipse
+  \node[draw, fill=orange!12, rounded corners=2pt, font=\footnotesize] (c2) at (7.4,0.6) {View 2};
+  \draw[dashed, orange!70!black] (c2) -- (4.1,2.7);
+  \begin{scope}[shift={(4.9,2.2)}, rotate=148]
+    \draw[thick, orange!85!black, fill=orange!15, fill opacity=0.45] (0,0) ellipse (1.45cm and 0.45cm);
+    \fill[orange!85!black] (0,0) circle (2pt);
+  \end{scope}
+  \node[orange!85!black, font=\footnotesize] at (6.7,2.55) {$\bm{p}_2, \Sigma_2$};
+  % Fused ellipse
+  \begin{scope}[shift={(4.65,2.30)}, rotate=10]
+    \draw[very thick, green!50!black, fill=green!25, fill opacity=0.65] (0,0) ellipse (0.45cm and 0.36cm);
+    \fill[green!45!black] (0,0) circle (2.4pt);
+  \end{scope}
+  \node[green!45!black, font=\footnotesize, align=center] at (4.65,3.55) {Precision-merged\\$\bm{p}_f, \Sigma_f = (\Sigma_1^{-1}+\Sigma_2^{-1})^{-1}$};
+  \draw[->, green!45!black] (4.65,3.12) -- (4.65,2.72);
+\end{tikzpicture}
+\caption{Anisotropic ground-plane covariance ellipses from two oblique camera views and the tightened posterior ellipse produced by information-form precision merging.}
+\end{figure}
+
+In Chapter 4, we also evaluate a physics-informed extension of Equation (2.15) incorporating explicit head-height variance $\sigma_Z^2$ and camera-specific calibration floors $\sigma_{\text{cal},v}$:
+\begin{equation}
+\Sigma_{xy}^{\text{phys}} = J_v \Sigma_{uv} J_v^T + \bm{j}_{z,v} \sigma_Z^2 \bm{j}_{z,v}^T + (\sigma_{\text{cal},v}^2 + \epsilon)I,
+\qquad
+\bm{j}_{z,v} = \frac{\partial \bm{f}_v(\bm{u}; Z_0)}{\partial Z_0}.
+\end{equation}
+Here $\bm{j}_{z,v}$ is evaluated via central differences in $Z_0$, explicitly inflating uncertainty along each camera's radial height-sensitivity axis.
+
+\section{Cross-Camera Association and Information-Form Fusion}
+Given ground-plane projections from multiple cameras, cross-view association must decide which observations correspond to the same pedestrian and merge them into a single scene-level estimate.
+
+\subsection{Euclidean Baseline vs. Mahalanobis Gating}
+A fixed-radius Euclidean matcher pairs detections $\bm{p}_i$ and $\bm{p}_j$ whenever $\|\bm{p}_i - \bm{p}_j\|_2 \leq r$ (e.g., $r = 1.0\text{ m}$). This treats all directions and camera distances identically, forcing an awkward trade-off: a small radius misses legitimate matches for distant pedestrians whose projection jitter exceeds $r$, whereas a large radius merges distinct nearby pedestrians in the foreground.
+
+Under the probabilistic Gaussian model $\bm{p}_i \sim \mathcal{N}(\bm{\mu}, \Sigma_i)$ and $\bm{p}_j \sim \mathcal{N}(\bm{\mu}, \Sigma_j)$ for two independent camera observations of the same true location $\bm{\mu}$, the difference vector satisfies $\bm{p}_i - \bm{p}_j \sim \mathcal{N}(\bm{0}, \Sigma_i + \Sigma_j)$. The squared Mahalanobis distance is therefore:
+\begin{equation}
+d_M^2(\bm{p}_i, \bm{p}_j) = (\bm{p}_i - \bm{p}_j)^T (\Sigma_i + \Sigma_j + \epsilon I)^{-1} (\bm{p}_i - \bm{p}_j).
+\end{equation}
+Under the null hypothesis that both detections belong to the same pedestrian, $d_M^2$ follows a chi-squared distribution with 2 degrees of freedom ($\chi^2_2$). Gating candidate pairs at the 95th percentile gives the principled threshold:
+\begin{equation}
+d_M^2(\bm{p}_i, \bm{p}_j) \leq \chi^2_{0.95, 2} = 5.991.
+\end{equation}
+This threshold automatically adapts its physical acceptance region to camera distance, viewing angle and bounding-box size without hand-tuned per-zone radii.
+
+\subsection{Information-Form Precision Merging and Loewner Optimality}
+When an existing cluster $(\bm{p}_1, \Sigma_1)$ matches an incoming camera detection $(\bm{p}_2, \Sigma_2)$, the maximum-likelihood (Bayes-optimal) fused estimate under Gaussian noise is given in information form by defining precision matrices $\Lambda_1 = (\Sigma_1 + \epsilon I)^{-1}$ and $\Lambda_2 = (\Sigma_2 + \epsilon I)^{-1}$:
+\begin{equation}
+\Lambda_f = \Lambda_1 + \Lambda_2, \qquad
+\Sigma_f = \Lambda_f^{-1}, \qquad
+\bm{p}_f = \Sigma_f (\Lambda_1 \bm{p}_1 + \Lambda_2 \bm{p}_2).
+\end{equation}
+Because $\Lambda_1 \succ 0$ and $\Lambda_2 \succ 0$ are symmetric positive-definite matrices, $\Lambda_f = \Lambda_1 + \Lambda_2 \succ \Lambda_1$ and $\Lambda_f \succ \Lambda_2$ in the Loewner partial order. Matrix inversion reverses the Loewner order, guaranteeing:
+\begin{equation}
+\Sigma_f \prec \Sigma_1 \quad \text{and} \quad \Sigma_f \prec \Sigma_2,
+\end{equation}
+meaning that fusing an additional camera view strictly reduces localisation uncertainty along every direction in $\mathbb{R}^2$, automatically down-weighting noisy oblique or far-field detections in favour of sharper closer views.
+
+\subsection{Permutation-Search Hungarian Association}
+To enforce one-to-one correspondence between existing clusters and detections from an incoming view, \code{fuse\_views\_covariance()} solves a minimum-cost linear assignment problem via the Hungarian algorithm \cite{kuhn1955} on the gated squared-Mahalanobis cost matrix (assigning a large sentinel cost to pairs with $d_M^2 > 5.991$). Because sequential folding across $V = 3$ views can depend slightly on camera ordering, the algorithm evaluates all $3! = 6$ permutations of $(\text{view1}, \text{view2}, \text{view3})$ and retains the permutation producing the fewest final clusters (breaking ties by minimum total matched Mahalanobis cost), as summarised in Algorithm 2.
+
+\begin{algobox}{2}{Permutation-Search Mahalanobis-Gated Cross-View Fusion}
+\textbf{Input:} Per-view detections $\{(\bm{p}_{v,i}, \Sigma_{v,i}, s_{v,i})\}$ for $v \in \{1, 2, 3\}$; gate $\gamma = 5.991$; regulariser $\epsilon = 10^{-4}$.\\
+\textbf{Output:} Fused cluster list $\mathcal{C}^* = \{(\bm{p}_k, \Sigma_k, \mathcal{V}_k, \mathcal{S}_k)\}$ recording position, covariance, contributing views and scores.
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+\item \textbf{for each} permutation $\pi = (v_1, v_2, v_3) \in S_3$ \textbf{do}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Seed cluster set $\mathcal{C}_\pi$ with all detections from camera $v_1$; set cumulative cost $J_\pi \leftarrow 0$.
+  \item \textbf{for} $v \in (v_2, v_3)$ \textbf{do}
+  \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+    \item Build cost matrix $M \in \mathbb{R}^{|\mathcal{C}_\pi| \times N_v}$ where $M_{a,b} = d_M^2(\bm{p}_a, \bm{p}_{v,b})$ if $\leq \gamma$, else $10^6$.
+    \item Solve one-to-one assignment $\mathcal{M} \leftarrow \text{Hungarian}(M)$.
+    \item \textbf{for each} $(a, b) \in \mathcal{M}$ with $M_{a,b} \leq \gamma$ \textbf{do}
+      merge $(\bm{p}_a, \Sigma_a)$ with $(\bm{p}_{v,b}, \Sigma_{v,b})$ via Eq. (2.19); append $v$ to $\mathcal{V}_a$ and $s_{v,b}$ to $\mathcal{S}_a$; $J_\pi \leftarrow J_\pi + M_{a,b}$.
+    \item Append every unmatched detection from view $v$ as a new single-view cluster in $\mathcal{C}_\pi$.
+  \end{enumerate}
+  \item \textbf{end for}
+\end{enumerate}
+\item \textbf{end for}
+\item Return $\mathcal{C}^* = \arg\min_{\pi \in S_3} \bigl(|\mathcal{C}_\pi|,\; J_\pi\bigr)$ lexicographically.
+\end{enumerate}
+\end{algobox}
+
+\section{Ground-Plane Density Maps and Level of Service}
+Surviving fused person coordinates $\{\bm{p}_k\}_{k=1}^K$ are discretised onto a regular metric lattice \code{GroundGrid} spanning $X \in [-18, 25]\text{ m}$ and $Y \in [-28, 24]\text{ m}$ at cell spacing $\Delta = 0.25\text{ m}$ ($172 \times 208$ cells). Let $H[r, c]$ denote the integer histogram count falling inside cell $(r, c)$. Convolving $H$ with a normalised isotropic 2D Gaussian kernel $G_\sigma$ and dividing by cell area $\Delta^2$ yields a continuous bird's-eye density surface in $\text{persons}/\text{m}^2$:
+\begin{equation}
+D[r, c] = \frac{1}{\Delta^2}(G_\sigma * H)[r, c].
+\end{equation}
+Because $G_\sigma$ integrates to unity, the integral of $D$ over the unclipped grid preserves the total headcount $K$. Still-image inference uses $\sigma = 0.6\text{ m}$, whereas the animated dashboard applies $\sigma = 0.8\text{ m}$ for smoother frame-to-frame legibility.
+
+For intuitive operator visualisation, the dashboard aggregates occupancy into $2\text{ m} \times 2\text{ m}$ zones ($A_{\text{zone}} = 4.0\text{ m}^2$). To handle static obstructions (such as parked vehicles or barriers), each zone is subdivided into an $8 \times 8$ mesh of $0.25\text{ m} \times 0.25\text{ m}$ sub-cells ($64$ sub-cells per zone). Letting $f_{\text{blocked}} \in [0, 1]$ denote the fraction of sub-cells overlapping projected obstacle polygons, the effective walkable area is $A_{\text{free}} = \max\bigl(0.5\text{ m}^2,\; A_{\text{zone}}(1 - f_{\text{blocked}})\bigr)$ whenever $f_{\text{blocked}} < 0.85$ (zones with $f_{\text{blocked}} \geq 0.85$ are flagged unwalkable). Effective zone density $d_{\text{eff}} = N_{\text{zone}} / A_{\text{free}}$ is mapped onto six Level-of-Service (LOS) bands summarised in Table 2.1. These bands serve strictly as visual categories for prototype analysis rather than certified safety thresholds.
+
+\begin{table}[H]
+\centering
+\caption{Level-of-Service (LOS) density bands used in the $2\text{ m} \times 2\text{ m}$ dashboard zone grid}
+\begin{tabularx}{\textwidth}{p{0.16\textwidth}p{0.26\textwidth}X}
+\toprule
+LOS Band & Effective density ($\text{p/m}^2$) & Qualitative pedestrian-flow interpretation\\
+\midrule
+Level A (Free) & $< 0.25$ & Unconstrained movement with free speed selection.\\
+Level B (Walking) & $0.25\text{--}0.50$ & Comfortable walking with minor awareness of neighbours.\\
+Level C (Busy) & $0.50\text{--}0.75$ & Noticeable crowd presence; passing requires minor adjustment.\\
+Level D (Crowded) & $0.75\text{--}1.00$ & Restricted speed and frequent conflict avoidance.\\
+Level E (Heavy) & $1.00\text{--}1.50$ & Near-capacity flow with shuffling and limited manoeuvring.\\
+Level F (Crush) & $\geq 1.50$ & Severe congestion; visual prototype alert category only.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Performance Evaluation Metrics and Statistical Rigour}
+Evaluating multi-camera crowd localisation requires joint inspection of both \textit{counting accuracy} and \textit{spatial localisation accuracy}. Relying on count MAE alone is hazardous because a detector with many false positives and equally many missed detections can accidentally cancel errors and produce a low MAE while placing predicted people in entirely wrong locations.
+
+\subsection{Metric Localisation Metrics}
+On each frame, predicted ground-plane points $\{\bm{p}_i\}_{i=1}^{\widehat{C}}$ are matched one-to-one against ground-truth coordinates $\{\bm{g}_j\}_{j=1}^{C}$ via gated Hungarian assignment at radius $r_{\text{eval}} = 1.0\text{ m}$. Matched pairs count as true positives (TP), unmatched predictions as false positives (FP) and unmatched ground-truth individuals as false negatives (FN). Across an evaluation split:
+\begin{equation}
+P = \frac{\text{TP}}{\text{TP} + \text{FP}}, \qquad
+R = \frac{\text{TP}}{\text{TP} + \text{FN}}, \qquad
+F1 = \frac{2PR}{P + R}.
+\end{equation}
+Spatial accuracy among matched true positives is summarised by the median Euclidean localisation error $\operatorname{median}_{(i,j)\in \text{TP}} \|\bm{p}_i - \bm{g}_j\|_2$ (in metres).
+
+\subsection{Scene-Level Counting Metrics and Uncertainty Bounds}
+Over $M$ evaluation frames with ground-truth counts $C_k$ and predicted counts $\widehat{C}_k$, counting error is quantified via Mean Absolute Error (MAE), per-frame Normalised Absolute Error (NAE), Root Mean Squared Error (RMSE) and Mean Bias:
+\begin{equation}
+\mathrm{MAE} = \frac{1}{M}\sum_{k=1}^{M} |\widehat{C}_k - C_k|, \qquad
+\mathrm{NAE} = \frac{1}{M}\sum_{k=1}^{M} \frac{|\widehat{C}_k - C_k|}{\max(C_k, 1)},
+\end{equation}
+\begin{equation}
+\mathrm{RMSE} = \sqrt{\frac{1}{M}\sum_{k=1}^{M} (\widehat{C}_k - C_k)^2}, \qquad
+\mathrm{Bias} = \frac{1}{M}\sum_{k=1}^{M} (\widehat{C}_k - C_k).
+\end{equation}
+To guard against outlier frames dominating summary statistics, the evaluation harness additionally reports: (i) the maximum single-frame share of total error (\code{maxFrame\%}), (ii) the Leave-One-Out MAE range (\code{LOO-MAE}) obtained by dropping each frame in turn, and (iii) 95\% percentile bootstrap confidence intervals over $B = 300$ resamples. Because consecutive CityStreet frames are sampled every two video frames and therefore exhibit temporal autocorrelation, frame-level bootstrap intervals provide a lower bound on true sampling variance and are interpreted alongside multi-split consistency (Train, Validation and Held-Out Test).
+
+% ==================== CHAPTER 3 ====================
+\chapter{Research Methodology and System Design}
+
+\section{Overview of the Processing Pipeline}
+The Wide Area Crowd Detection System is structured as a six-stage analytical and vision pipeline: (1) high-resolution multi-view person detection via full-frame and overlapping-tile YOLO11x inference, (2) calibrated head-anchor ground-plane back-projection with radial-distortion inversion, (3) first-order numerical Jacobian covariance propagation with calibration floor augmentation, (4) permutation-search Mahalanobis-gated Hungarian cross-view fusion, (5) decoupled Fusion-First cluster acceptance (Rule-A geometric consensus or Rule-B logistic classification), and (6) continuous bird's-eye Gaussian density estimation, $2\text{ m}$ LOS zone analysis and five-panel dashboard rendering (Figure 3.1).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=8mm, every node/.style={draw,rounded corners,align=center,minimum width=2.75cm,minimum height=1.08cm,font=\small},>=Latex]
+\node (a) {Three synchronised\\camera frames};
+\node[right=of a] (b) {YOLO11x\\full + tiled detection};
+\node[right=of b] (c) {Calibrated head\\ground projection};
+\node[below=of c] (d) {Jacobian covariance\\propagation};
+\node[left=of d] (e) {Mahalanobis fusion\\\& Fusion-First filter};
+\node[left=of e] (f) {Counts, $(X,Y)$\\\& LOS density zones};
+\draw[->] (a)--(b); \draw[->] (b)--(c); \draw[->] (c)--(d); \draw[->] (d)--(e); \draw[->] (e)--(f);
+\end{tikzpicture}
+\caption{High-level six-stage processing workflow of the Wide Area Crowd Detection System.}
+\end{figure}
+
+\section{CityStreet Dataset and Camera Geometry}
+Development and evaluation centre on the CityStreet wide-area multi-view crowd benchmark introduced by Zhang and Chan \cite{zhang2019wide,zhang2022wide}. CityStreet records a bustling Hong Kong urban street intersection spanning roughly $58\text{ m} \times 72\text{ m}$ using synchronised high-definition cameras capturing $2704 \times 1520$ RGB frames at 30 FPS. Following the official benchmark convention, three overlapping viewpoints are used: logical streams \code{view1}, \code{view2} and \code{view3} correspond to dataset directories \code{camera1}, \code{camera3} and \code{camera4}, respectively.
+
+Compared with earlier multi-view datasets such as PETS2009 (20--40 pedestrians along a narrow walkway) and DukeMTMC (10--30 sparse pedestrians), CityStreet presents substantially higher scene complexity: 70 to 150 pedestrians per frame, large viewing-angle disparities across cameras, wide perspective scale changes (pedestrian heights ranging from under 30 pixels in the far field to over 200 pixels in the foreground), and severe dynamic occlusions from double-decker buses, street traffic, lampposts and dense pedestrian clusters.
+
+CityStreet provides two distinct annotation layers:
+\begin{itemize}
+\item \textbf{Per-view image-space VIA head annotations} (\code{via\_region\_data\_view\{1,2,3\}.json}): 2D pixel coordinates marking visible pedestrian heads in each camera view.
+\item \textbf{Scene-level metric ground-plane annotations} (\code{Street\_groundplane\_pmap.h5}): 3D world coordinates $(X, Y, Z)$ triangulated across views by minimising multi-camera reprojection disparity over candidate heights $Z \in [1.56, 1.98]\text{ m}$.
+\end{itemize}
+Separating image-space evaluation from ground-plane evaluation is essential for root-cause diagnostics: a pedestrian accurately boxed in image space can still miss ground-plane matching if extrinsic calibration drifts or if true stature deviates sharply from $Z_0 = 1.70\text{ m}$.
+
+\section{Official Chronological Split and Zero-Leakage Protocol}
+The canonical CityStreet benchmark samples 500 synchronised multi-view frames (indices 636 to 1634, step 2), reserving the first 300 frames (636--1234) for training and the final 200 frames (1236--1634) for held-out testing \cite{zhang2022wide}. To ensure that threshold selection, acceptance-rule tuning, logistic classifier training and ground-plane evaluation-region definition incur \textit{zero test-set leakage}, \code{make\_standard\_split()} in \code{evaluate\_yolo.py} subdivides the 300 training frames chronologically into:
+\begin{itemize}
+\item \textbf{Training partition:} 200 frames (indices 636--1034, step 2), used for fitting logistic classifier weights and initial candidate screening.
+\item \textbf{Validation partition:} 100 frames (indices 1036--1234, step 2), used for hyperparameter and rule selection under an explicit F1 floor constraint.
+\item \textbf{Held-out test partition:} 200 frames (indices 1236--1634, step 2), frozen prior to evaluation and scored once.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Official CityStreet benchmark split versus the project's zero-leakage protocol}
+\begin{tabularx}{\textwidth}{p{0.22\textwidth}p{0.34\textwidth}X}
+\toprule
+Protocol aspect & Official CityStreet split & Project zero-leakage implementation\\
+\midrule
+Training set & Frames 636--1234 (300 frames) & Frames 636--1034 (200 chronological frames)\\
+Validation set & Drawn from training portion & Frames 1036--1234 (100 chronological frames)\\
+Held-out test set & Frames 1236--1634 (200 frames) & Frames 1236--1634 (200 held-out frames)\\
+GT evaluation crop & Scene ROI bounding box & Derived strictly from non-test GT: $(-17.1, 25.1, -27.5, 23.4)\text{ m}$\\
+Model selection rule & Supervised loss on train & F1 floor ($\geq 90\%$ of best F1 or $\geq 0.65$), then lowest MAE\\
+Final test scoring & Single pass on 200 test frames & Frozen JSON config written before test evaluation\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+As verified in \code{eval\_outputs/count\_robust\_standard/count\_robust\_report.txt}, the non-test ground-plane evaluation crop derived exclusively from frames 636--1234 is $X \in [-17.1, 25.1]\text{ m}$, $Y \in [-27.5, 23.4]\text{ m}$, which matches the all-frame ground-truth bounding box identically. An earlier exploratory script (\code{scratch/run\_ablations.py}) uses a smaller 24/12/16 sampled subset strictly for rapid sensitivity sweeps (Ablations A1--A5); all headline claims in Chapter 4 rest on the full 200/100/200 chronological benchmark.
+
+\section{Detection Configuration, Caching and ROI Filtering}
+Person detection is encapsulated in \code{PersonDetector} within \code{crowd3d/crowd3d\_all.py} using the parameters summarised in Table 3.2. Because running full-plus-tiled YOLO11x inference across 500 frames $\times$ 3 cameras (1,500 high-resolution frames, or 13,500 detector passes including 8 tiles plus 1 full pass per image) is GPU-intensive, \code{evaluate\_yolo.py} caches raw low-threshold detections ($\tau_{\text{cache}} = 0.05$) as compressed NumPy archives (\code{.npz}) inside \code{eval\_cache/}. Each cache entry stores bounding-box coordinates \code{xyxy} $(N \times 4)$, confidence scores \code{conf} $(N,)$ and pre-filtered ROI flags, enabling deterministic, millisecond-level sweeps over fusion algorithms, confidence thresholds and post-fusion acceptance rules without repeating neural inference.
+
+\begin{table}[H]
+\centering
+\caption{Verified person-detection and filtering hyperparameters in \code{YoloConfig}}
+\begin{tabularx}{\textwidth}{p{0.40\textwidth}X}
+\toprule
+Configuration parameter & Verified implementation setting\\
+\midrule
+Detector backbone & \code{yolo11x.pt} (COCO-pretrained, frozen in default pipeline)\\
+Target object class & Person (COCO class ID 0 only)\\
+Full-frame inference size & 1280 pixels along longest edge\\
+Tile size and overlap & $1024 \times 1024$ pixels; 25\% overlap (stride 768 px; $4 \times 2$ grid)\\
+Detector NMS IoU / max dets & IoU 0.55; maximum 1500 detections per pass\\
+Interior tile-edge cut margin & 6 pixels (\code{drop\_cut\_boxes})\\
+Full-to-tile duplicate merging & $\mathrm{IoU} > 0.50$ or $\mathrm{IoS} > 0.85$ (\code{merge\_boxes})\\
+Geometric box filters & Minimum height 14 px; aspect ratio $h/w \in [0.8, 8.0]$\\
+Image-space ROI mask & Binary masks \code{mask\{1,2,3\}\_ic.npz} queried at foot pixel\\
+World-plane sanity bounds & $X \in (-30, 35)\text{ m}$, $Y \in (-40, 35)\text{ m}$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Fusion-First Cluster Acceptance Architecture}
+A pivotal architectural insight of this project is \textit{decoupling cross-camera geometric association from per-camera confidence thresholding}. In the earlier pre-filtered covariance pipeline, aggressive confidence cutoffs ($\tau_{\text{view1}} = 0.30$, $\tau_{\text{view2}} = 0.80$, $\tau_{\text{view3}} = 0.80$) were applied \textit{before} cross-view matching to suppress noisy single-view false positives from oblique secondary cameras. However, pre-filtering at 0.80 discards the vast majority of genuine but lower-confidence far-field detections in \code{view2} and \code{view3} before they ever get the chance to corroborate a pedestrian observed in another camera.
+
+Under the \textbf{Fusion-First} paradigm (Figure 3.2), all three cameras enter \code{fuse\_views\_covariance()} at a low pre-fusion confidence floor (\code{pre\_thr} swept over $\{0.10, 0.15, 0.20, 0.25, 0.30\}$, with headline optimum \code{pre = 0.10}). Calling fusion with \code{return\_details=True} preserves rich per-cluster metadata—including the set of contributing cameras, individual detection confidences, view count $n_{\text{views}} \in \{1, 2, 3\}$ and fused posterior covariance $\Sigma_f$—which then drives a post-fusion acceptance decision.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  node distance=5mm and 6mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=10mm, text width=28mm, fill=blue!4},
+  warn/.style={draw, rounded corners=2pt, align=center, minimum height=10mm, text width=28mm, fill=red!6},
+  good/.style={draw, rounded corners=2pt, align=center, minimum height=10mm, text width=28mm, fill=green!6},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+% Top row: Pre-filtered
+\node[font=\bfseries\small, anchor=west] at (-0.3, 1.35) {(a) Legacy Pre-Filtered Fusion};
+\node[box] (p1) at (1.3, 0.45) {Raw detections\\(3 views)};
+\node[warn, right=of p1] (p2) {Hard pre-filter\\v1$\ge$0.30, v2/v3$\ge$0.80};
+\node[box, right=of p2] (p3) {Covariance\\Mahalanobis fusion};
+\node[warn, right=of p3] (p4) {Output clusters\\(Test MAE 9.54)};
+\draw[arr] (p1)--(p2); \draw[arr] (p2)--(p3); \draw[arr] (p3)--(p4);
+
+% Bottom row: Fusion-First
+\node[font=\bfseries\small, anchor=west] at (-0.3, -1.05) {(b) Proposed Fusion-First Architecture};
+\node[box] (f1) at (1.3, -1.95) {Raw detections\\(low floor $\ge 0.10$)};
+\node[good, right=of f1] (f2) {Covariance\\Mahalanobis fusion};
+\node[good, right=of f2] (f3) {Post-fusion filter\\Rule-A / Rule-B};
+\node[good, right=of f3] (f4) {Verified clusters\\(Test MAE 8.055)};
+\draw[arr] (f1)--(f2); \draw[arr] (f2)--(f3); \draw[arr] (f3)--(f4);
+\end{tikzpicture}
+\caption{Architectural contrast between (a) legacy pre-filtered covariance fusion, which discards weak corroborating detections prior to matching, and (b) Fusion-First cluster acceptance.}
+\end{figure}
+
+Two post-fusion acceptance rules are implemented and benchmarked in \code{geometry\_cov.py} and \code{scratch/eval\_fusion\_first.py}:
+
+\subsection{Rule-A: Training-Free Geometric Consensus Filter}
+Implemented in \code{filter\_fused\_clusters()}, Rule-A applies interpretable view-support criteria without any learned weights:
+\begin{enumerate}
+\item \textbf{Three-view clusters ($n_{\text{views}} = 3$):} Accepted whenever $\operatorname{agg}(\mathcal{S}_k) \geq \tau_3$ (default $\tau_3 = 0.0$, accepting all three-view geometric consensuses).
+\item \textbf{Two-view clusters ($n_{\text{views}} = 2$):} Accepted whenever the mean or maximum score $\operatorname{agg}(\mathcal{S}_k) \geq \tau_2$ (default $\tau_2 = 0.0$, accepting all Mahalanobis-verified two-view pairs).
+\item \textbf{Single-view clusters ($n_{\text{views}} = 1$):} Accepted only if the originating camera $v$ is enabled and its confidence satisfies $s \geq \tau_{\text{single}, v}$. In the headline Rule-A configuration (\code{pre = 0.10}), all $\geq 2$-view clusters are retained, \code{view1} singletons with $s \geq 0.15$ are preserved to maintain recall in the primary view, and uncorroborated \code{view2}/\code{view3} singletons are discarded (\code{None}).
+\end{enumerate}
+
+\subsection{Rule-B: 12-Feature L2-Regularised Logistic Cluster Classifier}
+To test whether a lightweight supervised post-fusion scorer can further improve cluster discrimination, \code{scratch/eval\_fusion\_first.py} extracts a 12-dimensional feature vector $\bm{\phi}_k \in \mathbb{R}^{12}$ for every fused candidate cluster (Table 3.3) and fits an L2-regularised logistic regression model strictly on the 200 training frames via L-BFGS-B:
+\begin{equation}
+\min_{\bm{w}, b} \; \frac{1}{N_{\text{tr}}} \sum_{k=1}^{N_{\text{tr}}} \log\!\left(1 + \exp\bigl(-y_k (\bm{w}^T \tilde{\bm{\phi}}_k + b)\bigr)\right) + \frac{\lambda_2}{2N_{\text{tr}}}\|\bm{w}\|_2^2,
+\end{equation}
+where $y_k \in \{-1, +1\}$ indicates whether cluster $k$ matches a ground-truth pedestrian within $1.0\text{ m}$ via Hungarian assignment, and $\tilde{\bm{\phi}}_k$ denotes z-score standardised features using training-set mean and standard deviation. Regularisation strength $\lambda_2 \in \{1, 10, 100\}$ and acceptance probability threshold $p_{\text{thr}} \in [0.25, 0.70]$ are tuned strictly on non-test frames subject to a minimum F1 floor of 0.65. Algorithm 3 outlines the unified Fusion-First pipeline.
+
+\begin{table}[H]
+\centering
+\caption{Twelve cluster features engineered for the Rule-B logistic acceptance classifier}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.08\textwidth}p{0.30\textwidth}X}
+\toprule
+Index & Feature name & Physical / statistical interpretation\\
+\midrule
+1 & $\mathbb{I}(n_{\text{views}} \geq 2)$ & Indicator of multi-camera geometric corroboration.\\
+2 & $\mathbb{I}(n_{\text{views}} \geq 3)$ & Indicator of full three-camera consensus.\\
+3 & $\max(\mathcal{S}_k)$ & Peak detector confidence among contributing views.\\
+4 & $\operatorname{mean}(\mathcal{S}_k)$ & Average detector confidence across contributing views.\\
+5 & $\sum \mathcal{S}_k$ & Cumulative evidence score across views.\\
+6--8 & $\mathbb{I}(v_1 \in \mathcal{V}_k), \mathbb{I}(v_2 \in \mathcal{V}_k), \mathbb{I}(v_3 \in \mathcal{V}_k)$ & Binary indicators of camera membership (captures camera reliability asymmetry).\\
+9 & $\log(1 + \operatorname{tr}(\Sigma_f))$ & Log-trace of fused covariance (total positional variance).\\
+10 & $\log(1 + \sqrt{\det(\Sigma_f)})$ & Log-ellipse area measure (2D uncertainty footprint).\\
+11--12 & $(x_n, y_n)$ & Normalised metric ground coordinates (captures spatial calibration / edge priors).\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{algobox}{3}{Fusion-First Cluster Acceptance (Rule-A and Rule-B)}
+\textbf{Input:} Cached detections across 3 views; pre-fusion floor $\tau_{\text{pre}} = 0.10$; mode $\in \{\text{Rule-A}, \text{Rule-B}\}$.\\
+\textbf{Output:} Final accepted scene-level person coordinates $\mathcal{P}_{\text{final}}$ and covariances.
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+\item Filter each camera's cached boxes at low confidence floor $s \geq \tau_{\text{pre}}$ and apply image ROI masks.
+\item Project surviving head anchors onto $Z_0 = 1.70\text{ m}$ and compute $\Sigma_{xy}$ via \code{ground\_covariance()}.
+\item Run Algorithm 2 (\code{fuse\_views\_covariance(..., return\_details=True)}) to obtain all candidate clusters $\mathcal{C}^*$.
+\item \textbf{if} mode == Rule-A \textbf{then}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Retain cluster $k$ if $n_{\text{views}} \geq 2$ (and score meets $\tau_2 / \tau_3$), OR if $n_{\text{views}} = 1$, $v = \text{view1}$ and $s \geq 0.15$.
+  \item Discard uncorroborated \code{view2} and \code{view3} singletons.
+\end{enumerate}
+\item \textbf{else} (Rule-B Logistic Classifier)
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Compute 12-element feature vector $\bm{\phi}_k$ (Table 3.3) and standardise with frozen training statistics.
+  \item Compute $p_k = \sigma(\bm{w}^T \tilde{\bm{\phi}}_k + b)$ and retain cluster $k$ if $p_k \geq p_{\text{thr}}$.
+\end{enumerate}
+\item \textbf{end if}
+\item Clip surviving positions to non-test evaluation crop $(-17.1, 25.1, -27.5, 23.4)\text{ m}$ and return $\mathcal{P}_{\text{final}}$.
+\end{enumerate}
+\end{algobox}
+
+\section{Temporal Ground-Plane Kalman Filtering (GP-CKF)}
+Because surveillance frames are captured sequentially, an exploratory extension (\code{tracker\_gpkf\_results.json}) investigates whether temporal tracking on the ground plane can suppress transient single-frame false positives (\textit{flicker}) or bridge brief occlusions (\textit{coasting}). Each active track maintains a 4D constant-velocity state vector $\bm{x}_t = [X_t, Y_t, v_{x,t}, v_{y,t}]^T$ with state transition matrix $F(\Delta t)$ and measurement model $H = [I_2 \;\; 0_{2\times 2}]$, directly ingesting the fused ground-plane covariance $\Sigma_f$ as the measurement noise matrix $R_t$. Incoming frame clusters associate to predicted tracks via gated Hungarian matching (\code{max\_dist} $\in \{1.8, 2.5\}\text{ m}$). Track confirmation (\code{min\_hits}), coasting tolerance (\code{coast} frames without measurement) and static false-positive pruning are swept strictly on non-test frames and analysed in Section 4.6.
+
+\section{Software Architecture, Visualisation and Complexity}
+Figure 3.3 maps the modular software architecture verified in the \code{Crowd3d-main} workspace. Core geometry and detection primitives reside in \code{crowd3d/crowd3d\_all.py}, while all probabilistic uncertainty propagation and Fusion-First logic is cleanly isolated in \code{geometry\_cov.py}. Downstream evaluation harnesses (\code{evaluate\_yolo.py}, \code{scratch/eval\_fusion\_first.py}, \code{scratch/run\_ablations.py}) and visualisation tools (\code{run\_images.py}, \code{live\_heatmap.py}, \code{render\_dashboard\_video.py}) import these two core libraries without duplicating projection or fusion logic.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  node distance=6mm and 7mm,
+  core/.style={draw, rounded corners=2pt, thick, align=center, minimum height=11mm, text width=34mm, fill=blue!7},
+  eval/.style={draw, rounded corners=2pt, align=center, minimum height=10mm, text width=32mm, fill=orange!8},
+  viz/.style={draw, rounded corners=2pt, align=center, minimum height=10mm, text width=32mm, fill=green!7},
+  data/.style={draw, cylinder, shape border rotate=90, aspect=0.25, align=center, minimum height=10mm, text width=26mm, fill=gray!10},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[data] (ds) {CityStreet Data\\Frames, ROI, HDF5};
+\node[core, right=9mm of ds] (c3d) {\code{crowd3d\_all.py}\\Camera, PersonDetector,\\GroundGrid, DataLoader};
+\node[core, right=9mm of c3d] (gcov) {\code{geometry\_cov.py}\\Jacobian, $\Sigma_{xy}$, Mahalanobis,\\Precision Merge, Rule-A};
+
+\node[data, below=11mm of ds] (cache) {\code{eval\_cache/}\\Cached \code{.npz} boxes};
+\node[eval, below=11mm of c3d] (ev) {\code{evaluate\_yolo.py}\\300/200 split, bootstrap,\\complementarity, audit};
+\node[eval, below=11mm of gcov] (ff) {\code{scratch/eval\_fusion\_first.py}\\Rule-A/B, Physics-Cov,\\GP-CKF, Ablations};
+
+\node[viz, below=11mm of ev] (dash) {\code{render\_dashboard\_video.py}\\5-panel PNG/GIF,\\2 m LOS + obstacle cells};
+\node[viz, below=11mm of ff] (live) {\code{live\_heatmap.py} \&\\\code{run\_images.py}\\Interactive / still inference};
+
+\draw[arr] (ds) -- (c3d);
+\draw[arr] (c3d) -- (gcov);
+\draw[arr] (c3d.south west) -- (cache.north east);
+\draw[arr] (cache) -- (ev);
+\draw[arr] (c3d) -- (ev);
+\draw[arr] (gcov) -- (ev);
+\draw[arr] (gcov) -- (ff);
+\draw[arr] (ev) -- (ff);
+\draw[arr] (c3d.south) to[out=-135,in=135] (dash.west);
+\draw[arr] (gcov.south) to[out=-65,in=45] (live.north);
+\draw[arr] (ev) -- (dash);
+\end{tikzpicture}
+\caption{Software module dependency and data-flow architecture of the \code{Crowd3d-main} repository.}
+\end{figure}
+
+Algorithm 4 specifies the fractional sub-cell obstacle-aware LOS zone computation implemented in \code{render\_dashboard\_video.py}.
+
+\begin{algobox}{4}{Fractional Sub-Cell Obstacle-Aware $2\text{ m} \times 2\text{ m}$ LOS Zone Computation}
+\textbf{Input:} Fused ground positions $\mathcal{P}_{\text{final}}$; optional projected obstacle polygons $\mathcal{Q}_{\text{obs}}$; grid bounds $X \in [-18, 25]\text{ m}$, $Y \in [-28, 24]\text{ m}$; zone width $W_z = 2.0\text{ m}$; sub-cell width $\Delta_s = 0.25\text{ m}$ ($8 \times 8$ sub-cells/zone).\\
+\textbf{Output:} Per-zone effective density $d_{\text{eff}}(i, j)$ and LOS classification $\text{LOS}(i, j) \in \{A, B, C, D, E, F, \text{Blocked}\}$.
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+\item Partition ground footprint into $2\text{ m} \times 2\text{ m}$ zones $(i, j)$, each of nominal area $A_{\text{zone}} = 4.0\text{ m}^2$.
+\item Subdivide every zone into $64$ sub-cell centres $(x_s, y_s)$ spaced by $\Delta_s = 0.25\text{ m}$.
+\item \textbf{for each} zone $(i, j)$ \textbf{do}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Count blocked sub-cells $n_{\text{blk}}$ falling inside any polygon $q \in \mathcal{Q}_{\text{obs}}$; set $f_{\text{blk}} \leftarrow n_{\text{blk}} / 64$.
+  \item \textbf{if} $f_{\text{blk}} \geq 0.85$ \textbf{then} mark zone as \text{Blocked} (unwalkable) and continue.
+  \item Compute effective free area $A_{\text{free}} \leftarrow \max\bigl(0.5,\; A_{\text{zone}}(1 - f_{\text{blk}})\bigr)$.
+  \item Count pedestrians $N_{ij} = |\{\bm{p} \in \mathcal{P}_{\text{final}} : \bm{p} \in \text{zone}(i, j)\}|$.
+  \item Set $d_{\text{eff}}(i, j) \leftarrow N_{ij} / A_{\text{free}}$ and assign LOS band via Table 2.1.
+\end{enumerate}
+\item \textbf{end for}
+\end{enumerate}
+\end{algobox}
+
+\subsection{Computational Complexity Analysis}
+Per synchronised multi-view frame, computational cost is dominated by neural inference rather than geometric fusion. Running YOLO11x over 1 full-frame pass plus 8 tiles across 3 cameras requires $27$ forward passes per scene snapshot (amortised completely during offline experimentation by the \code{eval\_cache/} mechanism). Downstream geometric processing is lightweight: back-projection and 4-point central-difference Jacobian computation scale linearly as $O(N_{\text{det}})$ across $N_{\text{det}} \approx 150\text{--}250$ raw detections per frame; pairwise Mahalanobis matrix evaluation scales as $O(N_a N_b)$; and Hungarian assignment scales as $O(\max(N_a, N_b)^3)$ executed twice per permutation across $3! = 6$ permutations—completing in only a few milliseconds per frame on a standard CPU.
+
+% ==================== CHAPTER 4 ====================
+\chapter{Implementation, Experimental Results and System Audit}
+
+\section{Software Implementation and Repository Structure}
+The \code{Crowd3d-main} workspace implements all detection, geometric projection, uncertainty propagation, cross-view fusion, Fusion-First acceptance, evaluation and dashboard modules in Python using PyTorch/Ultralytics, NumPy, SciPy, OpenCV, Matplotlib and h5py \cite{projectarchive}. Table 4.1 inventories the verified software components in the local repository.
+
+\begin{table}[H]
+\centering
+\caption{Core software modules verified in the \code{Crowd3d-main} repository}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.37\textwidth}X}
+\toprule
+Module / file & Verified technical responsibility\\
+\midrule
+\code{crowd3d/crowd3d\_all.py} & \code{YoloConfig}, \code{GroundGrid}, Tsai-style \code{Camera} model, full + tiled \code{PersonDetector}, head/feet/mid projection, Euclidean fusion, multi-ray triangulation, Gaussian density maps, CityStreet loader and \code{eval} CLI.\\
+\code{geometry\_cov.py} & \code{box\_anchor\_cov()}, central-difference \code{jacobian\_backproject()}, \code{ground\_covariance()} with calibration floor, \code{mahalanobis\_sq()}, \code{precision\_merge()}, \code{fuse\_views\_covariance()} and Rule-A \code{filter\_fused\_clusters()}.\\
+\code{evaluate\_yolo.py} & Image-space VIA and ground-plane evaluation, confidence sweeps, official 300/200 chronological split, bootstrap stability, camera complementarity, crop sensitivity and matcher audits.\\
+\code{scratch/eval\_fusion\_first.py} & Zero-leakage 300/200 evaluation of Fusion-First Rule-A thresholds and the 12-feature L2-regularised logistic classifier (Rule-B).\\
+\code{scratch/run\_ablations.py} & Controlled ablation suite A1--A5 ($\chi^2$ gate vs. Euclidean radius, $\sigma_{\text{cal}}$ floor, merge formula, camera subsets, head height $Z_0$).\\
+\code{scratch/compute\_density\_mae.py}, \code{scratch/sweep\_zones.py} & Global, per-zone and per-pixel ground-plane density-map error diagnostics.\\
+\code{run\_images.py}, \code{live\_heatmap.py} & Standalone still-image multi-view inference with CSV export, and interactive live multi-camera heatmap viewer.\\
+\code{render\_dashboard\_video.py} & Five-panel freeze-frame PNG and animated GIF renderer with $2\text{ m}$ LOS zones and $0.25\text{ m}$ obstacle sub-cells.\\
+\code{compare.py}, \code{confidvsyolo.py} & Auxiliary comparison utilities against raw YOLO, adaptive confidence thresholds and CSRNet baselines.\\
+\code{colab\_yolo11x\_cache.ipynb}, \code{colab\_finetune\_yolo.ipynb} & GPU Colab notebooks for 500-frame detection caching and optional non-test YOLO11x fine-tuning.\\
+\code{main.py} & Legacy root launcher importing absent module \code{crowd3d.main}; currently non-functional.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Single-Camera Detection Diagnostics and Complementarity}
+Before evaluating cross-camera fusion, it is essential to diagnose the behaviour of the frozen YOLO11x detector across pedestrian scales and individual viewpoints. All figures in Sections 4.2 through 4.6 are verified directly from the recorded evaluation artifacts inside \code{eval\_outputs/} in the project workspace.
+
+\subsection{Scale-Stratified Detection Recall}
+Table 4.2 reports image-space pedestrian recall stratified by ground-truth bounding-box height (from \code{eval\_outputs/size\_recall.csv}). The distribution exposes the central bottleneck of frozen wide-area detection: while mid-to-large pedestrians ($60\text{--}140\text{ px}$ height) achieve strong recall of 75.5\% to 84.9\%, very small far-field pedestrians ($<40\text{ px}$) suffer near-total recall collapse at 1.6\%, and $40\text{--}60\text{ px}$ targets reach only 56.4\%. This quantitative profile confirms why overlapping 1024 px tiled inference is indispensable—without tiling, an even larger fraction of pedestrians would fall below the 40-pixel detectability cliff.
+
+\begin{table}[H]
+\centering
+\caption{Scale-stratified person detection recall of frozen YOLO11x by bounding-box height (\code{size\_recall.csv})}
+\begin{tabularx}{\textwidth}{p{0.26\textwidth}rrX}
+\toprule
+Box height bin (px) & Label count & Recall & Operational interpretation\\
+\midrule
+$0\text{--}40$ & 63 & 1.6\% & Severe far-field foreshortening; below frozen COCO detectability.\\
+$40\text{--}60$ & 450 & 56.4\% & Transition regime rescued substantially by 1024 px overlapping tiles.\\
+$60\text{--}90$ & 869 & 75.5\% & Largest population bin; reliable detection under moderate occlusion.\\
+$90\text{--}140$ & 610 & 84.9\% & Peak detector operating range with clear head-shoulder silhouette.\\
+$>140$ & 320 & 76.6\% & Foreground pedestrians; minor drop from mutual body overlap.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Cross-Camera Complementarity and View-Support Precision}
+Table 4.3 synthesises the verified multi-camera complementarity audit recorded on the 300 non-test frames (\code{count\_robust\_complementarity.csv}). Two foundational empirical findings emerge from this table:
+\begin{enumerate}
+\item \textbf{Strong Multi-View Coverage Gain:} Although \code{view1} is by far the strongest single camera (94.8\% visibility, 67.2\% overall recall, 9,955 unique hits), \code{view2} and \code{view3} contribute 3,109 and 2,051 \textit{unique} ground-truth pedestrian detections missed by \code{view1}. Combining all three views elevates union recall from 67.2\% (best single camera) to \textbf{88.2\%}—a \textbf{+21.0 percentage-point} recall ceiling gain that proves multi-camera sensing provides genuine geometric information unavailable to any single viewpoint.
+\item \textbf{Empirical Proof of the Fusion-First Principle:} Across all low-threshold fused tracks, uncorroborated 1-view tracks (53,104 tracks) have a precision of only \textbf{28.4\%}—dominated by oblique false positives and projection outliers. As soon as a cluster is corroborated by a second camera (10,162 tracks), precision leaps by +42.8 percentage points to \textbf{71.2\%}, and three-view consensus tracks (951 tracks) reach \textbf{85.1\%} precision. This dramatic precision stratification directly explains why fusing first at a low confidence floor and filtering by multi-view consensus outperforms aggressive pre-fusion thresholding.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Camera complementarity and fused-track precision by view support on 300 non-test frames (\code{count\_robust\_complementarity.csv})}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.28\textwidth}rrrrr}
+\toprule
+Camera / subset & Visible frac. & Recall (all GT) & Recall (if vis.) & Unique hits & Union recall / Precision\\
+\midrule
+\code{view1} ($\tau=0.15$) & 0.948 & 0.672 & 0.702 & 9,955 & 42.2\% share of union\\
+\code{view2} ($\tau=0.05$) & 0.885 & 0.314 & 0.352 & 3,109 & 13.2\% share of union\\
+\code{view3} ($\tau=0.05$) & 0.845 & 0.246 & 0.289 & 2,051 & 8.7\% share of union\\
+\midrule
+Pair \code{view1 + view2} & -- & -- & -- & Jaccard 0.224 & Union rec. 0.805 (+0.133)\\
+Pair \code{view1 + view3} & -- & -- & -- & Jaccard 0.199 & Union rec. 0.765 (+0.094)\\
+Pair \code{view2 + view3} & -- & -- & -- & Jaccard 0.099 & Union rec. 0.509 (+0.196)\\
+\textbf{All 3 cameras} & -- & -- & -- & -- & \textbf{Union rec. 0.882 (+0.210)}\\
+\midrule
+Fused 1-view tracks & -- & -- & -- & 53,104 tracks & \textbf{Precision = 0.284}\\
+Fused 2-view tracks & -- & -- & -- & 10,162 tracks & \textbf{Precision = 0.712}\\
+Fused 3-view tracks & -- & -- & -- & 951 tracks & \textbf{Precision = 0.851}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Full 12-Configuration Zero-Leakage Benchmark}
+To establish rigorous baselines prior to Fusion-First filtering, \code{evaluate\_yolo.py --count-robust --standard-split} searches 1,692 candidate configurations across single cameras, camera pairs, all-three-camera Euclidean fusion ($r = 1.0\text{ m}$), pre-filtered covariance fusion ($\chi^2 = 5.991$, $\sigma_{\text{cal}} = 0.20\text{ m}$) and three legacy baselines (\code{orig E1}, \code{orig E3}, \code{orig E4}) on the 300 non-test frames before freezing configurations for single-pass scoring on the 200 held-out test frames. Table 4.4 compiles the complete verified Train, Validation and Test metrics from \code{count\_robust\_report.txt}.
+
+\begin{table}[H]
+\centering
+\caption{Complete 12-configuration zero-leakage benchmark on the official CityStreet 200/100/200 chronological split (\code{count\_robust\_report.txt})}
+\scriptsize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xrrrrrrr}
+\toprule
+Configuration (split) & MAE & RMSE & Bias & Prec. & Rec. & F1 & 95\% Boot CI\\
+\midrule
+A: All-3 shared thr (0.70) -- Train & 10.98 & 13.33 & $-3.37$ & 0.536 & 0.515 & 0.526 & 9.99--12.05\\
+A: All-3 shared thr (0.70) -- Val & 18.35 & 21.76 & $-17.45$ & 0.553 & 0.449 & 0.496 & 16.14--20.70\\
+A: All-3 shared thr (0.70) -- \textbf{Test} & 13.12 & 16.29 & $-6.61$ & 0.521 & 0.481 & 0.500 & 11.82--14.52\\
+\midrule
+B: All-3 Eucl. per-cam (0.4/0.8/0.8) -- Train & 10.40 & 13.17 & $-7.29$ & 0.703 & 0.644 & 0.672 & 9.36--11.52\\
+B: All-3 Eucl. per-cam (0.4/0.8/0.8) -- Val & 21.59 & 24.97 & $-21.35$ & 0.741 & 0.572 & 0.645 & 19.13--24.01\\
+B: All-3 Eucl. per-cam (0.4/0.8/0.8) -- \textbf{Test} & 11.37 & 14.28 & $-6.35$ & 0.687 & 0.636 & 0.661 & 10.26--12.64\\
+\midrule
+C2s: Pair v1+v2 shared (0.50) -- \textbf{Test} & 10.49 & 12.65 & $-0.87$ & 0.600 & 0.594 & 0.597 & 9.55--11.45\\
+C2p: Pair v1+v2 per-cam (0.4/0.6) -- \textbf{Test} & 10.51 & 12.56 & $-0.59$ & 0.636 & 0.632 & 0.634 & 9.64--11.50\\
+\midrule
+D: Single \code{view1} (0.05) -- Train & 9.83 & 12.03 & $+6.53$ & 0.684 & 0.735 & 0.708 & 8.86--10.81\\
+D: Single \code{view1} (0.05) -- Val & 7.37 & 9.55 & $+0.45$ & 0.731 & 0.735 & 0.733 & 6.19--8.57\\
+D: Single \code{view1} (0.05) -- \textbf{Test} & 14.46 & 16.98 & $+12.96$ & 0.676 & 0.779 & 0.724 & 13.26--15.74\\
+D: Single \code{view2} (0.05) -- \textbf{Test} & 10.32 & 12.34 & $+6.16$ & 0.281 & 0.301 & 0.291 & 9.37--11.30\\
+D: Single \code{view3} (feet, 0.05) -- \textbf{Test} & 9.94 & 12.25 & $+6.01$ & 0.306 & 0.327 & 0.316 & 8.94--10.94\\
+\midrule
+COV: All-3 shared (0.70) -- \textbf{Test} & 13.24 & 16.49 & $-7.47$ & 0.522 & 0.476 & 0.498 & 11.91--14.65\\
+COV: All-3 per-cam (0.3/0.8/0.8) -- Train & 8.09 & 9.88 & $-2.08$ & 0.699 & 0.682 & 0.691 & 7.33--8.89\\
+COV: All-3 per-cam (0.3/0.8/0.8) -- Val & 16.42 & 19.54 & $-15.64$ & 0.739 & 0.615 & 0.672 & 14.41--18.46\\
+COV: All-3 per-cam (0.3/0.8/0.8) -- \textbf{Test} & \textbf{9.54} & \textbf{11.34} & \textbf{+0.31} & \textbf{0.687} & \textbf{0.690} & \textbf{0.688} & \textbf{8.74--10.44}\\
+\midrule
+orig E1: Per-view head greedy -- \textbf{Test} & 11.77 & 14.00 & $+2.24$ & 0.546 & 0.561 & 0.553 & 10.73--12.91\\
+orig E3: Global $r=1.0$ feet -- \textbf{Test} & 11.14 & 13.43 & $+2.81$ & 0.446 & 0.461 & 0.453 & 10.13--12.26\\
+orig E4: Selected (\code{view1} off) -- \textbf{Test} & 11.21 & 13.44 & $+6.03$ & 0.319 & 0.341 & 0.330 & 10.22--12.24\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Selection Stability, Matcher Audit and Crop Sensitivity}
+Three methodological findings from the benchmark audit reinforce why multi-metric validation is mandatory:
+\begin{itemize}
+\item \textbf{Why MAE-Only Selection Fails:} Under bootstrap model-selection stability ($B = 300$ resamples over the 300 non-test frames), an unconstrained MAE-only selector chooses \code{view2} alone with probability 1.00 because \code{view2} achieves a low training MAE of 6.46—yet its test F1 is a dismal \textbf{0.291}, meaning roughly 70\% of its predicted people are in the wrong places and its count looks accurate only through accidental FP/FN cancellation. Imposing the F1 floor ($\geq 90\%$ of best finalist F1) eliminates this pathology completely, selecting \code{view1} with probability 1.00 and stabilising per-camera covariance thresholds at $(0.30, 0.80, 0.80)$ with zero variance across all 300 bootstrap draws.
+\item \textbf{Gated Hungarian Matcher Audit:} Replacing greedy nearest-neighbour ground-truth matching with one-to-one gated Hungarian matching increases verified true positives across every configuration on the 200 test frames—for example, from 10,338 to 11,785 TPs (+14.0\%) for pre-filtered covariance fusion and from 9,505 to 10,869 TPs (+14.4\%) for Euclidean fusion—eliminating order-dependent matching artefacts.
+\item \textbf{Crop Sensitivity:} Table 4.5 confirms that the non-test GT crop $(-17.1, 25.1, -27.5, 23.4)\text{ m}$ yields identical metrics to the all-GT crop, while removing the crop altogether increases single-camera \code{view1} test MAE from 14.47 to 16.68 due to out-of-region background detections.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Held-out test crop sensitivity audit (\code{count\_robust\_crop\_sensitivity\_test.csv})}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xp{0.25\textwidth}rrrrr}
+\toprule
+Configuration & Evaluation region & MAE & Bias & Prec. & Rec. & F1\\
+\midrule
+D: Single \code{view1} & Non-test GT crop (used) & 14.465 & $+12.955$ & 0.676 & 0.779 & 0.724\\
+D: Single \code{view1} & Original all-GT crop & 14.465 & $+12.955$ & 0.676 & 0.779 & 0.724\\
+D: Single \code{view1} & No crop & 16.680 & $+15.590$ & 0.658 & 0.779 & 0.713\\
+\midrule
+A: All-3 shared thr & Non-test GT crop (used) & 13.125 & $-6.605$ & 0.521 & 0.481 & 0.500\\
+A: All-3 shared thr & No crop & 13.155 & $-6.535$ & 0.520 & 0.481 & 0.500\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Fusion-First Evaluation: Rule-A vs. Rule-B}
+Table 4.6 presents the headline 200-frame held-out test comparison across the four principal system paradigms, while Table 4.7 details all six variants evaluated in \code{eval\_outputs/count\_robust\_standard/fusion\_first\_results.json} across Train, Validation and Held-Out Test splits.
+
+\begin{table}[H]
+\centering
+\caption{Headline 200-frame CityStreet held-out test comparison across system paradigms (frames 1236--1634)}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xrrrrrrr}
+\toprule
+Method & MAE & NAE & RMSE & Bias & Prec. & Rec. & F1\\
+\midrule
+\textbf{Fusion-First covariance (Rule-A, \code{pre=0.10})} & \textbf{8.055} & \textbf{0.103} & \textbf{9.82} & $+1.45$ & \textbf{0.718} & 0.730 & \textbf{0.724}\\
+Covariance fusion (pre-filter \code{0.30/0.80/0.80}) & 9.540 & 0.120 & 11.34 & \textbf{+0.31} & 0.687 & 0.690 & 0.688\\
+Euclidean fusion ($r=1.0\text{ m}$, \code{0.40/0.80/0.80}) & 11.370 & 0.130 & 14.28 & $-6.35$ & 0.687 & 0.636 & 0.661\\
+Single camera (best: \code{view1}, \code{0.05/off/off}) & 14.465 & 0.199 & 16.98 & $+12.96$ & 0.676 & \textbf{0.779} & \textbf{0.724}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Complete 6-variant Fusion-First Rule-A and Rule-B evaluation across Train, Validation and Test splits (\code{fusion\_first\_results.json})}
+\scriptsize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xrrrrrrr}
+\toprule
+Variant (split) & MAE & RMSE & Bias & Prec. & Rec. & F1 & Med. Loc (m)\\
+\midrule
+Baseline COV (\code{0.30/0.80/0.80}) -- Train & 8.085 & 9.88 & $-2.09$ & 0.699 & 0.682 & 0.691 & 0.257\\
+Baseline COV (\code{0.30/0.80/0.80}) -- Val & 16.420 & 19.54 & $-15.64$ & 0.739 & 0.615 & 0.672 & 0.273\\
+Baseline COV (\code{0.30/0.80/0.80}) -- \textbf{Test} & 9.540 & 11.34 & $+0.31$ & 0.687 & 0.690 & 0.688 & \textbf{0.250}\\
+\midrule
+Rule-A Val-sel (\code{v1:0.15, v3:0.80}) -- Val & 6.380 & 8.31 & $-1.26$ & 0.718 & 0.708 & 0.713 & 0.312\\
+Rule-A Val-sel (\code{v1:0.15, v3:0.80}) -- \textbf{Test} & 14.260 & 16.51 & $+13.53$ & 0.666 & 0.771 & 0.715 & 0.294\\
+\midrule
+Rule-A Train+Val-sel (\code{v1:0.25, v3:0.80}) -- Train & 6.925 & 8.48 & $+3.30$ & 0.692 & 0.718 & 0.705 & 0.298\\
+Rule-A Train+Val-sel (\code{v1:0.25, v3:0.80}) -- Val & 8.050 & 10.09 & $-6.21$ & 0.736 & 0.687 & 0.711 & 0.310\\
+Rule-A Train+Val-sel (\code{v1:0.25, v3:0.80}) -- \textbf{Test} & 10.345 & 12.51 & $+8.02$ & 0.683 & 0.748 & 0.714 & 0.292\\
+\midrule
+\textbf{Rule-A Drop v2/v3 singletons (TV-sel)} -- Train & 7.680 & 9.58 & $-3.65$ & 0.724 & 0.694 & 0.708 & 0.298\\
+\textbf{Rule-A Drop v2/v3 singletons (TV-sel)} -- Val & 11.960 & 14.21 & $-11.32$ & 0.777 & 0.683 & 0.727 & 0.312\\
+\textbf{Rule-A Drop v2/v3 singletons (TV-sel)} -- \textbf{Test} & \textbf{8.055} & \textbf{9.82} & $+1.45$ & \textbf{0.718} & 0.730 & 0.724 & 0.294\\
+\midrule
+Rule-B Logistic Val-sel ($\lambda_2=10, p=0.25$) -- Val & 7.490 & 9.49 & $-1.71$ & 0.728 & 0.715 & 0.722 & 0.313\\
+Rule-B Logistic Val-sel ($\lambda_2=10, p=0.25$) -- \textbf{Test} & 15.135 & 17.55 & $+14.50$ & 0.669 & 0.783 & 0.722 & 0.294\\
+\midrule
+Rule-B Logistic TV-sel ($\lambda_2=10, p=0.28$) -- Train & 8.240 & 10.12 & $+3.70$ & 0.710 & 0.740 & 0.724 & 0.298\\
+Rule-B Logistic TV-sel ($\lambda_2=10, p=0.28$) -- Val & 9.420 & 11.78 & $-6.78$ & 0.758 & 0.703 & 0.729 & 0.308\\
+Rule-B Logistic TV-sel ($\lambda_2=10, p=0.28$) -- \textbf{Test} & 11.070 & 13.22 & $+8.42$ & 0.703 & \textbf{0.772} & \textbf{0.736} & \textbf{0.291}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table 4.7 reveals three crucial engineering lessons:
+\begin{enumerate}
+\item \textbf{Simultaneous Three-Split Improvement:} Dropping uncorroborated \code{view2}/\code{view3} singletons under Fusion-First Rule-A (\code{pre=0.10}, $\geq 2$-view kept, \code{view1} $\geq 0.15$) beats pre-filtered covariance fusion on \textit{all three chronological partitions simultaneously}: Train MAE drops from 8.085 to 7.680, Val MAE drops from 16.420 to 11.960, and Held-Out Test MAE declines by \textbf{15.6\%} from 9.540 to \textbf{8.055} (95\% bootstrap CI \code{[7.25, 8.83]}), while Test F1 climbs from 0.688 to \textbf{0.724}. Relative to the best single-camera baseline (14.465), test MAE falls by \textbf{44.3\%}.
+\item \textbf{Validation-Only Density-Shift Overfitting:} The 100-frame validation block (frames 1036--1234) contains noticeably denser crowds than both the training and test blocks, causing negative under-counting bias across most models. Selecting thresholds solely on validation (Rule-A Val-sel and Rule-B Val-sel) pushes thresholds downward to compensate for validation under-counting, which then produces strong positive over-counting bias ($+13.53$ and $+14.50$) on the sparser held-out test set. Selecting across the combined 300-frame Train+Val distribution prevents this shift.
+\item \textbf{Counting vs. Localisation Trade-Off in Rule-B:} The 12-feature logistic classifier (Rule-B TV-sel) attains the \textbf{highest held-out Test F1 (0.736)} and \textbf{highest Test Recall (0.772)} of any multi-view method (with 0.291 m median localisation error), but carries $+8.42$ over-counting bias (MAE 11.07). For balanced counting and localisation with zero learned weights, Rule-A (Drop v2/v3 singletons) remains the strongest overall operating point.
+\end{enumerate}
+
+\section{Systematic Ablation Studies (A1--A5)}
+To isolate the sensitivity of every geometric and statistical hyperparameter, \code{scratch/run\_ablations.py} executes five controlled ablations (A1--A5) recorded in \code{eval\_outputs/covariance\_ablations.csv} on the 24/12/16 exploratory split. Tables 4.8 through 4.11 present the verified measurements.
+
+\subsection{Ablation A1: Association Gate Sensitivity ($\chi^2$ vs. Euclidean Radius)}
+Table 4.8 sweeps the Mahalanobis chi-squared gate from 3.22 (80\%) to 20.00 against Euclidean radius $r \in [0.50, 1.50]\text{ m}$. Tightening $\chi^2$ below 4.61 reduces cross-camera merges (3.83 merges/frame) and leaves duplicates unmerged, whereas relaxing $\chi^2$ above 9.21 triggers excessive over-merging (up to 13.25 merges/frame) and drives validation bias from $-5.33$ to $-12.42$. The theoretical 95\% chi-squared quantile ($\chi^2_{0.95,2} = 5.991$) sits directly at the validation MAE minimum (13.83) while maintaining stable F1, validating its choice from first principles rather than empirical curve-fitting.
+
+\begin{table}[H]
+\centering
+\caption{Ablation A1: Association gate sensitivity for Mahalanobis $\chi^2$ gating versus Euclidean radius (\code{covariance\_ablations.csv})}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.18\textwidth}p{0.28\textwidth}rrrrr}
+\toprule
+Method & Gate parameter & Train MAE & Val MAE & Val Bias & Val F1 & Val Merges/fr\\
+\midrule
+Covariance & $\chi^2 = 3.22$ (80\%) & 8.21 & 14.42 & $-2.92$ & 0.603 & 3.83\\
+Covariance & $\chi^2 = 4.61$ (90\%) & 7.92 & 14.00 & $-4.33$ & 0.602 & 5.25\\
+\textbf{Covariance} & \textbf{$\chi^2 = 5.99$ (95\% Default)} & 8.33 & \textbf{13.83} & $-5.33$ & 0.602 & 6.17\\
+Covariance & $\chi^2 = 7.38$ (97.5\%) & 8.38 & 14.17 & $-6.17$ & 0.602 & 7.00\\
+Covariance & $\chi^2 = 9.21$ (99\%) & 9.13 & 13.92 & $-6.75$ & 0.600 & 7.58\\
+Covariance & $\chi^2 = 13.82$ (99.9\%) & 10.08 & 14.75 & $-9.25$ & 0.599 & 10.08\\
+Covariance & $\chi^2 = 20.00$ (relaxed) & 11.58 & 15.42 & $-12.42$ & 0.599 & 13.25\\
+\midrule
+Euclidean & $r = 0.50\text{ m}$ & 9.63 & 13.00 & $-6.33$ & 0.633 & 0.50\\
+Euclidean & $r = 0.75\text{ m}$ & 9.92 & 12.67 & $-7.17$ & 0.635 & 1.33\\
+Euclidean & $r = 1.00\text{ m}$ (default) & 10.38 & 12.67 & $-8.17$ & 0.637 & 2.33\\
+Euclidean & $r = 1.25\text{ m}$ & 11.50 & 13.33 & $-9.83$ & 0.636 & 4.00\\
+Euclidean & $r = 1.50\text{ m}$ & 12.79 & 14.33 & $-11.83$ & 0.640 & 6.00\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Ablation A2: Calibration Uncertainty Floor ($\sigma_{\text{cal}}$)}
+Table 4.9 sweeps $\sigma_{\text{cal}}$ from $0.00\text{ m}$ (pure pixel-noise Jacobian covariance) up to $0.50\text{ m}$. Without a calibration floor ($\sigma_{\text{cal}} = 0.00\text{ m}$), small residual extrinsic misalignments cause legitimate cross-view pairs to fail the Mahalanobis gate (only 4.58 merges/frame, Val MAE 14.25). Introducing $\sigma_{\text{cal}} \in [0.15, 0.20]\text{ m}$ absorbs residual calibration error cleanly (Val MAE 13.75--13.83, 5.50--6.17 merges/frame), whereas inflating $\sigma_{\text{cal}} \geq 0.40\text{ m}$ overly widens the ellipses and triggers destructive over-merging (Val MAE 15.17--15.25).
+
+\begin{table}[H]
+\centering
+\caption{Ablation A2: Sensitivity to the calibration uncertainty floor $\sigma_{\text{cal}}$ (\code{covariance\_ablations.csv})}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.26\textwidth}rrrrrr}
+\toprule
+Calibration floor $\sigma_{\text{cal}}$ & Train MAE & Train F1 & Val MAE & Val Bias & Val F1 & Val Merges/fr\\
+\midrule
+$0.00\text{ m}$ (pixel noise only) & 7.92 & 0.657 & 14.25 & $-3.58$ & 0.602 & 4.58\\
+$0.05\text{ m}$ & 7.88 & 0.658 & 14.08 & $-3.92$ & 0.601 & 4.92\\
+$0.10\text{ m}$ & 7.67 & 0.658 & 14.00 & $-4.00$ & 0.601 & 5.00\\
+$0.15\text{ m}$ & 7.75 & 0.659 & 13.75 & $-4.58$ & 0.601 & 5.50\\
+\textbf{$0.20\text{ m}$ (Default)} & 8.33 & 0.659 & \textbf{13.83} & $-5.33$ & 0.602 & 6.17\\
+$0.25\text{ m}$ & 8.46 & 0.662 & 14.08 & $-6.08$ & 0.603 & 6.92\\
+$0.30\text{ m}$ & 9.08 & 0.663 & 13.83 & $-6.67$ & 0.600 & 7.50\\
+$0.40\text{ m}$ & 9.83 & 0.664 & 15.17 & $-9.17$ & 0.601 & 9.92\\
+$0.50\text{ m}$ & 11.21 & 0.663 & 15.25 & $-11.42$ & 0.605 & 12.17\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Ablations A3 and A5: Merge Formula and Head-Height Assumption ($Z_0$)}
+Table 4.10 compares precision-weighted merging against unweighted arithmetic averaging (A3) and evaluates assumed head height $Z_0 \in \{1.55, 1.70, 1.85\}\text{ m}$ (A5). On the exploratory split, precision merging and arithmetic merging yield identical validation MAE (13.83) because both use the same Mahalanobis gate, while precision merging provides strict Loewner covariance reduction needed for downstream uncertainty estimates. Varying $Z_0$ confirms that $1.70\text{ m}$ maximises F1 (0.659 Train, 0.602 Val) and minimises Val MAE (13.83) for covariance fusion, whereas lowering $Z_0$ to $1.55\text{ m}$ or raising it to $1.85\text{ m}$ degrades F1 to 0.550 and 0.571 due to systematic radial ray shift.
+
+\begin{table}[H]
+\centering
+\caption{Ablations A3 (Merge Formula) and A5 (Head-Height Plane $Z_0$) (\code{covariance\_ablations.csv})}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.18\textwidth}p{0.28\textwidth}rrrrr}
+\toprule
+Ablation & Setting & Train MAE & Train F1 & Val MAE & Val Bias & Val F1\\
+\midrule
+A3 Merge & Precision-weighted (Default) & 8.33 & 0.659 & 13.83 & $-5.33$ & 0.602\\
+A3 Merge & Arithmetic average & 8.29 & 0.663 & 13.83 & $-5.33$ & 0.602\\
+\midrule
+A5 Height (Cov) & $Z_0 = 1.55\text{ m}$ & 8.71 & 0.629 & 14.08 & $-7.25$ & 0.550\\
+\textbf{A5 Height (Cov)} & \textbf{$Z_0 = 1.70\text{ m}$ (Default)} & 8.33 & \textbf{0.659} & \textbf{13.83} & $-5.33$ & \textbf{0.602}\\
+A5 Height (Cov) & $Z_0 = 1.85\text{ m}$ & 8.25 & 0.592 & 14.83 & $-2.67$ & 0.571\\
+A5 Height (Eucl) & $Z_0 = 1.55\text{ m}$ & 11.88 & 0.669 & 13.75 & $-10.92$ & 0.588\\
+A5 Height (Eucl) & $Z_0 = 1.70\text{ m}$ & 10.38 & 0.696 & 12.67 & $-8.17$ & 0.637\\
+A5 Height (Eucl) & $Z_0 = 1.85\text{ m}$ & 10.13 & 0.608 & 13.50 & $-7.33$ & 0.600\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Ablation A4: Camera Subset Analysis}
+Table 4.11 confirms that single cameras under-count severely at moderate thresholds (MAE 28.4--48.1), while adding \code{view2} to \code{view1} cuts Val MAE from 28.42 to 10.58 (covariance) and 11.08 (Euclidean). Covariance fusion consistently achieves higher cross-view merge counts (6.17 vs. 3.92 merges/frame on all 3 views) and lower validation MAE than Euclidean fusion across all multi-camera pairs involving \code{view1}.
+
+\begin{table}[H]
+\centering
+\caption{Ablation A4: Camera subset performance under Covariance vs. Euclidean fusion (\code{covariance\_ablations.csv})}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.31\textwidth}p{0.15\textwidth}rrrrr}
+\toprule
+Camera subset & Method & Train MAE & Val MAE & Val Bias & Val F1 & Merges/fr\\
+\midrule
+\code{view1} alone (0.3) & Cov / Eucl & 28.79 & 28.42 & $-28.42$ & 0.652 & 0.00\\
+\code{view2} alone (0.5) & Cov / Eucl & 48.67 & 48.08 & $-48.08$ & 0.203 & 0.00\\
+\code{view3} alone (0.5) & Cov / Eucl & 43.88 & 45.67 & $-45.67$ & 0.184 & 0.00\\
+\midrule
+Pair \code{view1 + view2} & Covariance & 8.71 & 10.58 & $-4.92$ & 0.591 & 9.50\\
+Pair \code{view1 + view2} & Euclidean & 8.04 & 11.08 & $-1.42$ & 0.588 & 6.00\\
+Pair \code{view1 + view3} & Covariance & 9.17 & 15.25 & $-5.42$ & 0.584 & 5.33\\
+Pair \code{view1 + view3} & Euclidean & 8.71 & 15.58 & $-4.42$ & 0.583 & 4.33\\
+Pair \code{view2 + view3} & Covariance & 14.63 & 18.08 & $-14.42$ & 0.275 & 1.92\\
+\midrule
+All 3 (\code{0.4/0.7/0.8}) & Covariance & 8.33 & 13.83 & $-5.33$ & 0.602 & 6.17\\
+All 3 (\code{0.4/0.7/0.8}) & Euclidean & 8.42 & 14.17 & $-3.00$ & 0.604 & 3.92\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Advanced Extensions: Physics-Informed Covariance and GP-CKF}
+Two principled algorithmic extensions were also implemented and tested on the full 200/100/200 chronological benchmark to evaluate whether richer physical uncertainty modelling or temporal tracking yields further gains.
+
+\subsection{Physics-Informed Covariance Propagation}
+Table 4.12 summarises \code{physics\_cov\_results.json} under the Fusion-First regime. Introducing camera-specific calibration floors $\sigma_{\text{cal}} = (0.05, 0.40, 0.40)\text{ m}$ (reflecting \code{view1}'s tighter calibration relative to oblique \code{view2}/\code{view3}) reduces Train MAE from 7.68 to 7.36, reduces Val MAE from 11.96 to 10.05, nudges Test F1 up to 0.7243, and sharpens \textbf{held-out median localisation error from 0.294 m down to 0.271 m}. However, inflating secondary-camera covariances also admits slightly more distant cross-view matches on the sparser test split, shifting test bias from $+1.45$ to $+4.63$ (Test MAE 8.845). Similarly, adding isotropic height variance $\sigma_Z = 0.15\text{ m}$ improves Train/Val MAE (7.35 / 10.00) but softens Test F1 (0.684) and localisation (0.330 m). Thus, the uniform $\sigma_{\text{cal}} = 0.20\text{ m}$ baseline remains the best-generalising configuration for held-out counting, while per-camera $\sigma_{\text{cal}}$ is advantageous when tightest spatial localisation is prioritised.
+
+\begin{table}[H]
+\centering
+\caption{Physics-informed covariance extensions under Fusion-First on the 200/100/200 split (\code{physics\_cov\_results.json})}
+\scriptsize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xrrrrrrr}
+\toprule
+Covariance model & Train MAE & Val MAE & Test MAE & Test Bias & Test F1 & Med. Loc (m)\\
+\midrule
+\textbf{Baseline ($\sigma_{\text{cal}}=0.20$, $\sigma_Z=0$)} & 7.680 & 11.960 & \textbf{8.055} & $+1.445$ & 0.7238 & 0.294\\
+A3: $+\sigma_Z = 0.15\text{ m}$ ($\sigma_{\text{cal}}=0.20$) & 7.345 & 10.000 & 8.890 & $+4.750$ & 0.6838 & 0.330\\
+B3: Per-cam $\sigma_{\text{cal}}=(0.05,0.40,0.40)$ & 7.360 & 10.050 & 8.845 & $+4.625$ & \textbf{0.7243} & \textbf{0.271}\\
+C3: Per-cam $\sigma_{\text{cal}} + \sigma_Z=0.10\text{ m}$ & \textbf{7.250} & \textbf{9.270} & 9.315 & $+5.355$ & 0.7116 & 0.289\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Temporal Ground-Plane Kalman Filtering (GP-CKF)}
+Table 4.13 reports the verified temporal tracking experiments from \code{tracker\_gpkf\_results.json}. On CityStreet's 2-frame-step benchmark, enabling GP-CKF with \code{min\_hits=1, coast=0} preserves Fusion-First Test MAE at 8.055 while slightly increasing median localisation error (0.294 m to 0.315 m) due to constant-velocity prediction lag. Enforcing 2-frame track confirmation (\textit{flicker suppression}) lifts Test Precision to 0.728 but drops Recall to 0.708 (Test MAE 8.365). Critically, enabling 1-frame coasting (\code{coast=1}) causes ghost tracks to linger across frames and inflates Train MAE dramatically from 7.68 to 21.60. Documenting this negative/neutral tracking finding prevents wasted complexity and confirms that per-frame Fusion-First covariance already achieves strong temporal stability on sampled CityStreet frames.
+
+\begin{table}[H]
+\centering
+\caption{Temporal Ground-Plane Kalman Filter (GP-CKF) evaluation on the 200/100/200 split (\code{tracker\_gpkf\_results.json})}
+\scriptsize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xrrrrrrr}
+\toprule
+Tracking configuration & Train MAE & Val MAE & Test MAE & Test Prec. & Test Rec. & Test F1 & Med. Loc (m)\\
+\midrule
+Fusion-First (no tracking) & 7.680 & 11.960 & \textbf{8.055} & 0.718 & \textbf{0.730} & \textbf{0.724} & \textbf{0.294}\\
+Fusion-First + GP-CKF (TV-sel) & 7.680 & 11.940 & 8.055 & 0.716 & 0.728 & 0.722 & 0.315\\
+Ablation: Flicker filter (\code{hits>=2}) & 9.460 & 15.490 & 8.365 & \textbf{0.728} & 0.708 & 0.718 & 0.315\\
+Ablation: Coasting (\code{coast=1}) & 21.595 & -- & -- & -- & -- & -- & 0.330 (Tr)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Comparative Analysis Against Literature Review Papers}
+Table 4.14 contextualises the Wide Area Crowd Detection System against the five literature review papers from the project corpus \cite{alshaery2020survey,zhang2022wide,mo2024countformer,li2025wscf,daryani2025camuvid}. Because published papers differ in supervision level, input resolution (e.g., $676 \times 380$ for density CNNs vs. native $2704 \times 1520$ for detection), ROI conventions and ground-truth density-map construction, raw MAE values serve as contextual reference points rather than a strictly controlled single-harness leaderboard.
+
+\begin{table}[H]
+\centering
+\caption{Quantitative and architectural comparison against published multi-view crowd methods on CityStreet and related benchmarks}
+\scriptsize
+\begin{tabularx}{\textwidth}{p{0.24\textwidth}p{0.15\textwidth}p{0.10\textwidth}p{0.10\textwidth}p{0.12\textwidth}X}
+\toprule
+Method & Paradigm & CityStreet MAE & CityStreet NAE & Target-scene training & Key output \& trade-off\\
+\midrule
+CountFormer \cite{mo2024countformer} & 3D Voxel Transformer & 4.72 & 0.058 & Supervised (3D pts) & Lowest MAE; requires costly 3D annotations \& heavy compute; no discrete $(X,Y)$.\\
+MVMSR \cite{zhang2022wide} & Calibrated MV CNN & 6.98 & 0.086 & Supervised (2D+3D) & Strong BEV density map; scene-specific training; no per-person coordinates.\\
+WSCF-MVCC \cite{li2025wscf} & Calibration-free MVCC & 7.28 & 0.093 & Full SVCC & No test calibration; outputs scalar count only (no BEV map or locations).\\
+WSCF-MVCC-S \cite{li2025wscf} & Weakly-sup. CF-MVCC & 7.40 & 0.102 & Weak (counts) & Lowers annotation cost; still needs scene training; scalar count only.\\
+MVMS \cite{zhang2022wide} & Multi-scale MV CNN & 7.36 & 0.096 & Supervised (2D+3D) & Scale-aware BEV density; scene-specific training.\\
+Late Fusion \cite{zhang2022wide} & Density-map fusion & 8.06 & 0.099 & Supervised (2D+3D) & Comparable MAE to ours, but requires scene-specific training.\\
+Na\"ive Early Fusion \cite{zhang2022wide} & Feature-map fusion & 8.11 & 0.100 & Supervised (2D+3D) & Higher MAE than our training-free Fusion-First pipeline.\\
+Stitching / Dmap wt. \cite{zhang2022wide} & ROI / weighted fusion & 8.76 / 9.36 & 0.107 / 0.120 & Supervised & Surpassed by our training-free pipeline.\\
+Det+ReID \cite{zhang2022wide} & Faster R-CNN + ReID & 17.48 & 0.193 & Supervised (boxes) & 0.3 FPS; severe occlusion/ReID breakdown (even oracle boxes yield 10.7 MAE).\\
+CaMuViD \cite{daryani2025camuvid} & Calib-free MV Det. & N/A$^*$ & N/A$^*$ & Supervised (boxes) & 95.0\% MODA on Wildtrack; 2D image space only, no cross-view BEV fusion.\\
+\midrule
+\textbf{Ours (Fusion-First Cov.)} & \textbf{Frozen YOLO11x + Geom. Cov.} & \textbf{8.055} & \textbf{0.103} & \textbf{None (Rule-A)} & \textbf{Discrete $(X,Y)$ (0.294 m, F1 0.724), uncertainty ellipses, BEV density \& LOS zones.}\\
+\bottomrule
+\multicolumn{6}{l}{\scriptsize $^*$CaMuViD \cite{daryani2025camuvid} is evaluated on Wildtrack and MultiviewX rather than CityStreet.}
+\end{tabularx}
+\end{table}
+
+This comparison clarifies exactly where our system advances over prior work and where supervised models retain an edge:
+\begin{enumerate}
+\item \textbf{Over 50\% Error Reduction vs. Detection-Based Multi-View Counting:} Relative to Zhang and Chan's supervised Detection+ReID baseline on CityStreet (17.48 MAE, 0.193 NAE), our training-free Fusion-First covariance framework achieves 8.055 MAE (0.103 NAE)—cutting counting error by 53.9\% without any appearance ReID network or CityStreet detector training. It also surpasses their supervised Stitching (8.76), Dmap weighted (9.36) and Na\"ive Early Fusion (8.11) models while matching Late Fusion (8.06).
+\item \textbf{Zero Target-Scene Neural Training:} Unlike CountFormer (which explicitly cites 3D head-point annotation cost as a real-world barrier \cite{mo2024countformer}), MVMS/MVMSR, WSCF-MVCC and CaMuViD, our Rule-A pipeline requires no gradient-based training on the target street scene.
+\item \textbf{Unified Metric Localisation, Uncertainty and Spatial Safety Visualisation:} Whereas WSCF-MVCC outputs only a scalar count, MVMS/CountFormer output density fields without discrete coordinates, and CaMuViD outputs unassociated 2D image boxes, our system delivers discrete metric $(X,Y)$ coordinates, anisotropic covariance ellipses, continuous BEV density maps and obstacle-aware $2\text{ m}$ LOS zones—directly addressing the integrated detection-to-monitoring gap highlighted by Al-Shaery et al. \cite{alshaery2020survey}.
+\item \textbf{Honest Scope Boundaries:} Supervised end-to-end density regressors (CountFormer 4.72, MVMSR 6.98, WSCF-MVCC 7.28) remain more accurate on raw in-domain CityStreet count MAE, and calibration-free networks (WSCF-MVCC, CaMuViD) eliminate test-time camera calibration requirements that our geometric pipeline still depends upon.
+\end{enumerate}
+
+\section{Visualisation Pipeline and Dashboard Schematics}
+The \code{render\_dashboard\_video.py} renderer synthesises freeze-frame PNGs and animated GIFs combining three perspective heatmaps ($\sigma_{\text{pix}} = 40\text{ px}$), a continuous bird's-eye Gaussian density map ($\sigma_{\text{gnd}} = 0.8\text{ m}$) and a $2\text{ m} \times 2\text{ m}$ LOS zone grid. Figures 4.1 and 4.2 provide architectural schematics of the implemented pipeline and five-panel dashboard layout.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  node distance=4mm and 5mm,
+  block/.style={draw, rounded corners=2pt, thick, align=center, minimum height=11mm, text width=29mm, fill=blue!4},
+  smallblock/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, text width=23mm, fill=gray!8},
+  outblock/.style={draw, rounded corners=2pt, align=center, minimum height=11mm, text width=26mm, fill=green!5},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[smallblock] (v1) {Camera view 1\\camera 1};
+\node[smallblock, below=2mm of v1] (v2) {Camera view 2\\camera 3};
+\node[smallblock, below=2mm of v2] (v3) {Camera view 3\\camera 4};
+\node[block, right=7mm of v2] (det) {YOLO11x person detection\\full frame + overlapping tiles\\box filtering and merging};
+\node[block, right=of det] (proj) {Ground-plane projection\\top-centre head anchor\\assumed height 1.70 m};
+\node[block, right=of proj] (cov) {Uncertainty propagation\\pixel covariance and\\ground-plane Jacobian};
+\node[block, below=13mm of cov] (fuse) {Cross-view association\\Mahalanobis gate (5.991)\\precision-weighted fusion};
+\node[block, left=of fuse] (accept) {Fusion-First acceptance\\$\ge 2$-view support \&\\per-view singleton rules};
+\node[outblock, left=of accept] (outputs) {Outputs\\person count, positions,\\density map \& 2 m zones};
+\draw[arr] (v1.east) -- (det.west);
+\draw[arr] (v2.east) -- (det.west);
+\draw[arr] (v3.east) -- (det.west);
+\draw[arr] (det) -- (proj);
+\draw[arr] (proj) -- (cov);
+\draw[arr] (cov.south) -- (fuse.north);
+\draw[arr] (fuse.west) -- (accept.east);
+\draw[arr] (accept.west) -- (outputs.east);
+\end{tikzpicture}
+\caption{Implemented six-stage pipeline of the Wide Area Crowd Detection System (conceptual schematic).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  cam/.style={draw, rounded corners=2pt, thick, align=center, minimum width=32mm, minimum height=16mm, fill=gray!5}
+]
+\node[cam] (c1) at (1.7,2.0) {View 1 (camera 1)\\boxes / heatmap};
+\node[cam] (c2) at (5.7,2.0) {View 2 (camera 3)\\boxes / heatmap};
+\node[cam] (c3) at (9.7,2.0) {View 3 (camera 4)\\boxes / heatmap};
+\node[font=\bfseries] at (2.7,0.45) {Bird's-eye density map};
+\draw[thick,rounded corners=2pt,fill=blue!3] (0.2,-1.35) rectangle (5.2,0.05);
+\draw[gray!40] (0.45,-1.20) grid[step=0.35] (4.95,-0.10);
+\fill[orange!40,opacity=.85] (1.65,-0.75) circle (0.32);
+\fill[red!45,opacity=.85] (2.55,-0.65) circle (0.24);
+\fill[orange!35,opacity=.85] (3.55,-1.00) circle (0.28);
+\node[font=\bfseries] at (8.0,0.45) {2 m $\times$ 2 m LOS zone grid};
+\draw[thick,rounded corners=2pt,fill=blue!3] (5.5,-1.35) rectangle (10.5,0.05);
+\foreach \x in {5.8,6.7,7.6,8.5,9.4} {
+  \foreach \y in {-1.15,-0.55} {
+    \draw[gray!50] (\x,\y) rectangle +(0.9,0.6);
+  }
+}
+\fill[green!35] (5.8,-1.15) rectangle +(0.9,0.6);
+\fill[yellow!45] (6.7,-1.15) rectangle +(0.9,0.6);
+\fill[orange!45] (7.6,-0.55) rectangle +(0.9,0.6);
+\fill[red!35] (8.5,-0.55) rectangle +(0.9,0.6);
+\node[align=center] at (9.75,-0.85) {density /\\LOS};
+\end{tikzpicture}
+\caption{Conceptual five-panel layout of \code{render\_dashboard\_video.py} (schematic diagram).}
+\end{figure}
+
+\section{System Audit, Reproducibility and Error Analysis}
+Auditing the project workspace verifies that the algorithmic code and evaluation artifacts inside \code{eval\_outputs/} are mutually consistent, while also exposing concrete software-packaging and failure-mode issues that warrant transparent reporting (Table 4.15).
+
+\begin{table}[H]
+\centering
+\caption{Implementation, artifact verification and reproducibility audit of the \code{Crowd3d-main} workspace}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.33\textwidth}p{0.21\textwidth}X}
+\toprule
+Component / artifact & Audit status & Technical finding\\
+\midrule
+YOLO11x full + tiled detection & Verified in code & Pretrained weights, 1024 px tiling, edge-cut and IoU/IoS merging implemented.\\
+Tsai projection \& distortion & Verified in code & Newton-Raphson quartic inversion and closed-form ray-plane intersection.\\
+Covariance \& Mahalanobis fusion & Verified in code & Central-difference Jacobian, $\sigma_{\text{cal}}=0.20\text{ m}$ floor and precision merging.\\
+Fusion-First Rule-A \& Rule-B & Verified + outputs & Confirmed in \code{fusion\_first\_results.json} (Test MAE 8.055, F1 0.724 / 0.736).\\
+12-config benchmark \& ablations & Verified + outputs & Confirmed in \code{count\_robust\_report.txt} and \code{covariance\_ablations.csv}.\\
+Physics-Cov \& GP-CKF studies & Verified + outputs & Confirmed in \code{physics\_cov\_results.json} and \code{tracker\_gpkf\_results.json}.\\
+Obstacle-aware LOS dashboard & Implemented & $0.25\text{ m}$ sub-cells implemented; \code{render\_log.txt} logs zero active polygons within bounds.\\
+Root \code{main.py} & Broken entry point & Imports absent \code{crowd3d.main}; bypass via documented CLI scripts.\\
+Hard-coded Windows paths & Portability issue & Present in \code{render\_dashboard\_video.py} and \code{scratch/} scripts.\\
+\code{requirements.txt} & UTF-16 encoded & Requires UTF-8 re-encoding for portable cross-platform \code{pip} installation.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Primary Failure-Mode Analysis}
+Three physical error sources account for the remaining gap between our 8.055 MAE and supervised density regressors:
+\begin{enumerate}
+\item \textbf{Dense-Crowd Under-Counting Bias:} During peak crowding in the validation split (frames 1036--1234), mutual body occlusion suppresses detector recall even in \code{view1}, yielding $-11.32$ bias under Fusion-First Rule-A.
+\item \textbf{Secondary-Camera Far-Field Recall Deficit:} Frozen COCO weights attain only 31.4\% recall on \code{view2} and 24.6\% on \code{view3} (Table 4.3), limiting multi-view corroboration in regions occluded from \code{view1}.
+\item \textbf{Fixed-Height Projection Residual:} Pedestrian heights spanning $1.56\text{--}1.98\text{ m}$ create grazing-angle radial offsets relative to $Z_0 = 1.70\text{ m}$, contributing to the 0.294 m median localisation error.
+\end{enumerate}
+
+% ==================== CHAPTER 5 ====================
+\chapter{Conclusion and Future Scope}
+
+\section{Summary of Major Findings}
+The Wide Area Crowd Detection System demonstrates that a frozen, general-purpose person detector (YOLO11x) can achieve accurate wide-area crowd counting, explicit metric ground-plane localisation and spatial density mapping on a complex urban intersection without any target-scene neural network training—provided it is paired with high-resolution tiled inference, calibrated Tsai-style back-projection, first-order Jacobian covariance propagation and Fusion-First cluster acceptance.
+
+Across the verified experimental artifacts in the project workspace on the official CityStreet 200/100/200 chronological zero-leakage split, the key quantitative conclusions are:
+\begin{enumerate}
+\item \textbf{Multi-Camera Complementarity:} Combining three synchronised views elevates union ground-truth recall from 67.2\% (best single camera) to 88.2\% (+21.0 pp), while geometric cross-view consensus elevates track precision from 28.4\% (1-view) to 71.2\% (2-view) and 85.1\% (3-view).
+\item \textbf{Fusion-First Gains:} Decoupling low-threshold Mahalanobis fusion (\code{pre=0.10}) from post-fusion consensus filtering (Rule-A, retaining $\geq 2$-view clusters and \code{view1} $\geq 0.15$ singletons while dropping unverified \code{view2}/\code{view3} singletons) achieves a held-out test MAE of \textbf{8.055} (95\% bootstrap CI 7.25--8.83), NAE of \textbf{0.103}, RMSE of \textbf{9.82}, F1 of \textbf{0.724} and median localisation error of \textbf{0.294 m}. This improves over pre-filtered covariance fusion (9.54 MAE, $-15.6\%$), Euclidean fusion (11.37 MAE, $-29.2\%$) and the strongest single-camera baseline (14.465 MAE, $-44.3\%$).
+\item \textbf{Rule-B Logistic Classifier Trade-Off:} Training a 12-feature L2-regularised logistic cluster classifier on the 200 training frames yields the highest held-out Test F1 (\textbf{0.736}) and tightest Rule-B median localisation error (\textbf{0.291 m}), albeit with higher test count bias ($+8.42$, MAE 11.07) than training-free Rule-A.
+\item \textbf{Ablations and Advanced Extensions:} Controlled ablations A1--A5 confirm that $\chi^2_{0.95,2}=5.991$, $\sigma_{\text{cal}}=0.20\text{ m}$ and $Z_0=1.70\text{ m}$ sit at physically grounded optima. Per-camera calibration floors $\sigma_{\text{cal}}=(0.05, 0.40, 0.40)\text{ m}$ tighten median localisation error further to \textbf{0.271 m} (F1 0.7243) at a modest MAE cost (8.845), while temporal GP-CKF coasting degrades accuracy on 2-frame-step snapshots due to lingering ghost tracks.
+\item \textbf{Position in Published Literature:} Relative to published CityStreet baselines \cite{zhang2022wide}, our training-free system cuts detection-based multi-view counting error by 53.9\% (17.48 to 8.055 MAE) without any ReID network, avoids the costly 3D head-point annotations required by CountFormer \cite{mo2024countformer}, and delivers explicit metric $(X,Y)$ localisation, uncertainty ellipses and LOS zones absent from scalar counters like WSCF-MVCC \cite{li2025wscf} or 2D-only detectors like CaMuViD \cite{daryani2025camuvid}.
+\end{enumerate}
+
+\section{Limitations}
+To maintain rigorous engineering transparency, the principal limitations of the current system are:
+\begin{itemize}
+\item \textbf{Supervised Density-Regressor Gap:} End-to-end supervised multi-view networks trained directly on CityStreet (CountFormer 4.72 MAE, MVMSR 6.98 MAE, WSCF-MVCC 7.28 MAE) achieve lower raw in-domain counting MAE than our frozen-detector pipeline.
+\item \textbf{Calibration Dependency:} Unlike calibration-free neural approaches (WSCF-MVCC, CaMuViD), our geometric projection requires accurate intrinsic, extrinsic and radial-distortion calibration parameters.
+\item \textbf{Far-Field and Dense-Occlusion Recall:} Frozen COCO weights recover only 1.6\% of pedestrians smaller than 40 pixels and suffer $-11.32$ under-counting bias during peak validation crowding.
+\item \textbf{Uniform Height Assumption:} Back-projecting onto a single $Z_0 = 1.70\text{ m}$ plane leaves height-induced radial error for individuals whose stature departs from average.
+\item \textbf{Packaging and Portability:} Root launcher \code{main.py} imports a missing module, several helper scripts hard-code Windows paths (\code{d:\textbackslash{}CrowdDensity}), \code{requirements.txt} uses UTF-16 encoding, and obstacle polygon projection logged zero active within-bounds polygons in the recorded dashboard run.
+\item \textbf{Single-Dataset Validation:} Quantitative benchmarking has thus far been restricted to CityStreet; cross-dataset evaluation on Wildtrack or MultiviewX has not yet been executed.
+\end{itemize}
+
+\section{Future Scope}
+Future engineering and research work follows two structured tracks:
+
+\subsection{Immediate Software and Reproducibility Upgrades}
+\begin{enumerate}
+\item Repair or remove the broken root \code{main.py}, replace all hard-coded Windows paths with CLI arguments or \code{pathlib}-based relative resolution, and re-encode \code{requirements.txt} in UTF-8.
+\item Archive complete per-zone density-map MAE outputs from \code{scratch/compute\_density\_mae.py} alongside verified obstacle-polygon masking test cases.
+\end{enumerate}
+
+\subsection{Algorithmic and Multi-Dataset Research Extensions}
+\begin{enumerate}
+\item \textbf{Domain-Adapted Detection:} Execute non-test-only YOLO11x fine-tuning (via \code{colab\_finetune\_yolo.ipynb}) using perspective-scaled boxes from frames 636--1234 to lift secondary-camera recall (\code{view2} 31.4\%, \code{view3} 24.6\%) before applying Fusion-First covariance fusion.
+\item \textbf{Occlusion-Aware Count Correction:} Incorporate inverse-detection-probability weighting or hybrid density-branch fallback in ultra-dense regions where bounding-box detectors saturate.
+\item \textbf{Adaptive Calibration and Multi-Dataset Benchmarking:} Integrate online vanishing-point or landmark-based calibration refinement to tolerate camera drift, and benchmark the full Fusion-First covariance framework on Wildtrack and MultiviewX to enable direct MODA/MODP/F1 comparison against CaMuViD and MVDet-family detectors.
+\item \textbf{Real-Time Edge Deployment:} Quantise YOLO11x (or distill to YOLO11s/m with TensorRT FP16 batched tile inference) to move from offline research benchmarking toward real-time multi-camera streaming.
+\end{enumerate}
+
+\section{Concluding Remarks}
+By unifying pretrained deep person detection with explicit projective geometry, analytical Jacobian covariance propagation and Fusion-First cluster acceptance, the Wide Area Crowd Detection System establishes an interpretable, training-free baseline for wide-area multi-camera crowd analytics. The verified gains across counting accuracy, metric localisation, uncertainty quantification and spatial density visualisation demonstrate that principled geometric statistics remain a powerful complement to modern deep vision backbones.
+
+% ==================== APPENDIX ====================
+\appendix
+\chapter{Experimental Settings, Calibration Parameters and Reproducibility}
+
+\section{Complete Recorded Hyperparameter Configuration}
+Table A.1 consolidates all verified parameters across detection, projection, covariance propagation, Fusion-First acceptance, density mapping and evaluation.
+
+\begin{longtable}{p{0.42\textwidth}p{0.50\textwidth}}
+\caption{Complete verified hyperparameter table of the Wide Area Crowd Detection System}\\
+\toprule
+Parameter & Verified value in source\\
+\midrule
+\endfirsthead
+\toprule
+Parameter & Verified value in source\\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Default detector weights & Pretrained \code{yolo11x.pt} (COCO class 0: person)\\
+Full-frame inference resolution & 1280 pixels (longest side)\\
+Tile resolution, overlap \& stride & $1024 \times 1024$ px; 25\% overlap; stride 768 px\\
+Interior tile-edge cut margin & 6 pixels (\code{drop\_cut\_boxes})\\
+Detector NMS IoU \& max detections & NMS IoU 0.55; max 1500 detections/pass\\
+Full-to-tile duplicate merge & $\mathrm{IoU} > 0.50$ or $\mathrm{IoS} > 0.85$\\
+Geometric box filters & Min height 14 px; aspect ratio $h/w \in [0.8, 8.0]$\\
+Detection cache confidence floor & $\tau_{\text{cache}} = 0.05$ (\code{eval\_cache/*.npz})\\
+Default projection anchor \& height & Top-centre head anchor; $Z_0 = 1.70\text{ m}$\\
+Pixel anchor uncertainty model & $\sigma_u = 0.05w$; $\sigma_v = 0.08h$\\
+Jacobian finite-difference step & $\varepsilon_{\text{pix}} = 2.0\text{ px}$ (central difference)\\
+Matrix regularisation $\epsilon$ & $10^{-4}$ (Tikhonov floor before inversion)\\
+Default calibration uncertainty floor & $\sigma_{\text{cal}} = 0.20\text{ m}$ per axis\\
+Physics-cov per-camera floor (B3) & $\sigma_{\text{cal}} = (0.05, 0.40, 0.40)\text{ m}$\\
+Mahalanobis association gate & $\chi^2_{0.95, 2} = 5.991$ (2 DOF)\\
+Camera folding strategy & Exhaustive $3! = 6$ permutations + Hungarian\\
+Fusion-First pre-fusion sweep & $\{0.10, 0.15, 0.20, 0.25, 0.30\}$ (headline $0.10$)\\
+Rule-A headline acceptance & $\geq 2$-view kept; \code{view1} $\geq 0.15$; drop \code{v2}/\code{v3} 1-view\\
+Rule-B logistic classifier & 12 features; L-BFGS-B; $\lambda_2 = 10.0$; $p_{\text{thr}} = 0.28$\\
+Evaluation Hungarian match radius & $r_{\text{eval}} = 1.0\text{ m}$\\
+Non-test GT evaluation crop & $X \in [-17.1, 25.1]\text{ m}$; $Y \in [-27.5, 23.4]\text{ m}$\\
+Default ground-plane density grid & $X \in [-18, 25]\text{ m}$; $Y \in [-28, 24]\text{ m}$; $\Delta = 0.25\text{ m}$\\
+Density Gaussian smoothing $\sigma$ & $0.6\text{ m}$ (still images); $0.8\text{ m}$ (dashboard BEV)\\
+Dashboard zone \& obstacle grid & $2.0\text{ m}$ zones; $0.25\text{ m}$ sub-cells (85\% block, $0.5\text{ m}^2$ floor)\\
+Official chronological split & 200 train (636--1034) / 100 val (1036--1234) / 200 test (1236--1634)\\
+Bootstrap resampling count & $B = 300$ replicates (95\% percentile CI)\\
+\end{longtable}
+
+\section{Refitted Secondary-Camera Calibration Parameters}
+During geometric diagnostics, secondary-camera Tsai parameters were refitted and archived in \code{eval\_outputs/camera\_refit.json}. Table A.2 documents the verified intrinsic, distortion and extrinsic translation parameters alongside rotation matrices for \code{view2} (\code{camera3}) and \code{view3} (\code{camera4}).
+
+\begin{table}[H]
+\centering
+\caption{Refitted camera calibration parameters recorded in \code{eval\_outputs/camera\_refit.json}}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{0.28\textwidth}p{0.34\textwidth}X}
+\toprule
+Parameter & \code{view2} (\code{camera3}) & \code{view3} (\code{camera4})\\
+\midrule
+Focal length $f$ & $1.029151$ & $1.048646$\\
+Radial distortion $\kappa_1$ & $-0.238030$ & $-0.243143$\\
+Principal point $(c_x, c_y)$ (px) & $(1292.5376,\; 770.5181)$ & $(1374.1000,\; 785.7148)$\\
+Translation $\bm{t}$ (mm) & $[9274.15,\; 2278.75,\; 31485.87]^T$ & $[3304.61,\; -4020.63,\; 29934.83]^T$\\
+Rotation row 1 $R_{1,:}$ & $[-0.9979,\; 0.0540,\; 0.0355]$ & $[0.9960,\; 0.0757,\; -0.0466]$\\
+Rotation row 2 $R_{2,:}$ & $[0.0247,\; -0.1876,\; 0.9819]$ & $[0.0097,\; 0.4290,\; 0.9033]$\\
+Rotation row 3 $R_{3,:}$ & $[0.0596,\; 0.9808,\; 0.1859]$ & $[0.0884,\; -0.9001,\; 0.4265]$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Workspace Setup and CLI Execution Reference}
+Arrange the externally obtained CityStreet dataset beneath the repository root as expected by \code{CityStreetData}:
+\begin{verbatim}
+CityStreet/
+  CityStreet_correctedlabels/
+    via_region_data_view1.json
+    via_region_data_view2.json
+    via_region_data_view3.json
+    Street_groundplane_pmap.h5
+  CityStreet_zip/CityStreet/CityStreet/
+    image_frames/camera1/
+    image_frames/camera3/
+    image_frames/camera4/
+    ROI_maps/ROIs/camera_view/
+\end{verbatim}
+
+Re-encode \code{requirements.txt} to UTF-8 if required, activate the Python environment, update any hard-coded root paths in \code{render\_dashboard\_video.py} and \code{scratch/} scripts, and invoke the verified CLI entry points directly (avoiding the legacy \code{main.py}):
+\begin{verbatim}
+# Quick per-frame sanity evaluation
+python crowd3d/crowd3d_all.py eval --data-root CityStreet --frames 1236,1300,1400
+
+# Official 300/200 chronological benchmark with 300 bootstrap replicates
+python evaluate_yolo.py --count-robust --standard-split --boot 300
+
+# Zero-leakage Fusion-First Rule-A and Rule-B evaluation
+python scratch/eval_fusion_first.py
+
+# Controlled ablations A1-A5 and density-map error diagnostics
+python scratch/run_ablations.py
+python scratch/compute_density_mae.py
+
+# Still-image inference, live heatmap viewer and 5-panel dashboard renderer
+python run_images.py
+python live_heatmap.py
+python render_dashboard_video.py
+\end{verbatim}
+
+\section{Reproducibility Checklist}
+For any independent re-execution or archival submission of the 8.055 MAE / 0.103 NAE benchmark, retain:
+\begin{enumerate}
+\item CityStreet image frames (\code{camera1}, \code{camera3}, \code{camera4}), ROI masks, VIA JSON files and \code{Street\_groundplane\_pmap.h5} checksums.
+\item Exact \code{yolo11x.pt} weight version and cached \code{eval\_cache/*.npz} detection files.
+\item Frozen configuration files (\code{count\_robust\_config.json}, \code{covariance\_frozen\_config.json}) and non-test crop bounds.
+\item Complete output reports (\code{count\_robust\_report.txt}, \code{fusion\_first\_results.json}, \code{covariance\_ablations.csv}, \code{physics\_cov\_results.json}, \code{tracker\_gpkf\_results.json}) and Python package freeze.
+\end{enumerate}
+
+\begin{thebibliography}{99}
+
+\bibitem{alshaery2020survey}
+A. M. Al-Shaery, S. S. Alshehri, N. S. Farooqi, and M. O. Khozium, ``In-Depth Survey to Detect, Monitor and Manage Crowd,'' \textit{IEEE Access}, vol. 8, pp. 209008--209019, 2020, doi: 10.1109/ACCESS.2020.3038334.
+
+\bibitem{zhang2019wide}
+Q. Zhang and A. B. Chan, ``Wide-Area Crowd Counting via Ground-Plane Density Maps and Multi-View Fusion CNNs,'' in \textit{Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, 2019, pp. 8290--8299, doi: 10.1109/CVPR.2019.00849.
+
+\bibitem{zhang2022wide}
+Q. Zhang and A. B. Chan, ``Wide-Area Crowd Counting: Multi-View Fusion Networks for Counting in Large Scenes,'' \textit{International Journal of Computer Vision}, vol. 130, no. 8, pp. 1938--1960, 2022, doi: 10.1007/s11263-022-01626-4.
+
+\bibitem{zhang2021cvcs}
+Q. Zhang, W. Lin, and A. B. Chan, ``Cross-View Cross-Scene Multi-View Crowd Counting,'' in \textit{Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, 2021, pp. 557--567, doi: 10.1109/CVPR46437.2021.00062.
+
+\bibitem{mo2024countformer}
+H. Mo, X. Zhang, J. Tan, C. Yang, Q. Gu, B. Hang, and W. Ren, ``CountFormer: Multi-View Crowd Counting Transformer,'' in \textit{Computer Vision -- ECCV 2024}, Lecture Notes in Computer Science, vol. 15110, Springer, 2024, pp. 20--40, doi: 10.1007/978-3-031-72943-0\_2.
+
+\bibitem{li2025wscf}
+B. Li, D. Chen, and Q. Zhang, ``WSCF-MVCC: Weakly-Supervised Calibration-Free Multi-View Crowd Counting,'' \textit{arXiv preprint arXiv:2512.02359}, Dec. 2025.
+
+\bibitem{daryani2025camuvid}
+A. E. Daryani, M. U. M. Bhutta, B. Hernandez, and H. Medeiros, ``CaMuViD: Calibration-Free Multi-View Detection,'' in \textit{Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, 2025, pp. 1220--1229.
+
+\bibitem{gao2025survey}
+G. Gao, J. Gao, Q. Liu, Q. Wang, and Y. Wang, ``A Survey of Deep Learning Methods for Density Estimation and Crowd Counting,'' \textit{Vicinagearth}, vol. 2, article 2, 2025, doi: 10.1007/s44336-024-00011-8.
+
+\bibitem{ultralyticsyolo11}
+G. Jocher and J. Qiu, ``Ultralytics YOLO11,'' Ultralytics software documentation, 2024. [Online]. Available: \url{https://docs.ultralytics.com/models/yolo11/}.
+
+\bibitem{tsai1987}
+R. Y. Tsai, ``A Versatile Camera Calibration Technique for High-Accuracy 3D Machine Vision Metrology Using Off-the-Shelf TV Cameras and Lenses,'' \textit{IEEE Journal on Robotics and Automation}, vol. 3, no. 4, pp. 323--344, 1987, doi: 10.1109/JRA.1987.1087109.
+
+\bibitem{kuhn1955}
+H. W. Kuhn, ``The Hungarian Method for the Assignment Problem,'' \textit{Naval Research Logistics Quarterly}, vol. 2, nos. 1--2, pp. 83--97, 1955, doi: 10.1002/nav.3800020109.
+
+\bibitem{projectarchive}
+Project Team, \textit{Wide Area Crowd Detection System (Crowd3d-main source archive and evaluation outputs)}, Veermata Jijabai Technological Institute, 2026. Unpublished project documentation.
+
+\end{thebibliography}
+
+\end{document}

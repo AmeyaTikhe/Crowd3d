@@ -432,7 +432,7 @@ class PersonDetector:
 
 
 # --- 4. GROUND PLANE ---
-def boxes_to_ground(cam: Camera, boxes: np.ndarray, mode: str = "head", head_h: float = 1.70,
+def boxes_to_ground(cam: Camera, boxes: np.ndarray, mode: str = "head", head_h: float = 1.62,
                     bounds=(-30.0, 35.0, -40.0, 35.0)) -> Tuple[np.ndarray, np.ndarray]:
     if len(boxes) == 0:
         return np.zeros((0, 2)), np.zeros(0, dtype=bool)

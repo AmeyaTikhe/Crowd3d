@@ -67,7 +67,7 @@ cc = {}
 for fid in DENSE_FID:
     for v, cam in ds.cameras.items():
         b, s = dets[(fid, v)]
-        xy, Sig, val = gc.ground_covariance(cam, b, Z0=1.70, sigma_cal=0.20)
+        xy, Sig, val = gc.ground_covariance(cam, b, Z0=1.62, sigma_cal=0.20)
         cc[(fid, v)] = (xy, Sig, s, val)
 
 # Ground-truth scene boundary

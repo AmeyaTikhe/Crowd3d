@@ -106,7 +106,7 @@ def box_anchor_cov(
 def jacobian_backproject(
     cam,
     uv: np.ndarray,
-    Z0: float = 1.70,
+    Z0: float = 1.62,
     eps: float = EPS_PIX,
 ) -> np.ndarray:
     """Numerical Jacobian of the ground-plane backprojection w.r.t. pixel coords.
@@ -128,7 +128,7 @@ def jacobian_backproject(
     uv : ndarray, shape (N, 2)
         Pixel coordinates, [u, v].
     Z0 : float
-        Height of the ground plane in metres (default 1.70 m = head height).
+        Height of the ground plane in metres (default 1.62 m = Indian adult mean head height).
     eps : float
         Finite-difference step in pixels.
 
@@ -173,7 +173,7 @@ def jacobian_backproject(
 def ground_covariance(
     cam,
     boxes: np.ndarray,
-    Z0: float = 1.70,
+    Z0: float = 1.62,
     sigma_cal: Optional[float] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Propagate pixel box uncertainty to a ground-plane covariance ellipse.

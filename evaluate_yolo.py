@@ -53,7 +53,7 @@ YOLO = dict(model="yolo11x.pt", device=None, imgsz_full=1280, use_full=True, use
 SWEEP_MIN = 0.05
 THRESHOLDS = [round(float(t), 2) for t in np.arange(SWEEP_MIN, 0.71, 0.05)]
 SIZE_BINS = [0, 40, 60, 90, 140, 1e9]
-HEAD_H = 1.70
+HEAD_H = 1.62  # Indian adult mean head projection plane (m)
 FUSE_RADIUS = 1.0
 MATCH_RADIUS = 1.0
 ASSOC_TOL = 0.4
