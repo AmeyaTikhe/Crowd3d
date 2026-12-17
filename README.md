@@ -34,8 +34,8 @@ this is "training-free on CityStreet", not "non-deep-learning".)
  4. Cross-view fusion Mahalanobis (chi-squared) gated, one-to-one association across cameras,
       |               precision-weighted merging of matched detections (at low pre-fusion threshold)
       v
- 5. Cluster filtering Fusion-first acceptance + optional 3-frame causal median temporal smoothing
-      |               (no future lookahead, no dataset-specific camera refitting)
+ 5. Cluster filtering Fusion-first acceptance + optional causal temporal count smoothing
+      |               (EMA alpha=0.70 or 3-frame median; zero future lookahead, no camera refitting)
       v
  6. Outputs           person positions, head count, Gaussian ground-plane density map & 2 m zones
 ```
@@ -55,7 +55,7 @@ Alternative fusion modes are also implemented for ablation: a plain Euclidean-ra
 | `evaluate_yolo.py` | Main evaluation harness: image-space and ground-plane metrics, oracle and calibration diagnostics, counting experiments (`--count-exp`), leakage-aware block-split and official 300/200 split experiments (`--count-robust --standard-split`) |
 | `run_images.py` | Run detection and the ground-plane map on still images |
 | `compare.py`, `confidvsyolo.py` | Method comparison scripts (raw YOLO vs adaptive confidence vs fused; includes a CSRNet baseline) |
-| `live_heatmap.py` | Live multi-camera heat-map viewer |
+| `live_heatmap.py` | Live multi-camera heat-map viewer using covariance point-fusion (`--fusion cov`, no `/3` dilution) at `Z0 = 1.62 m` with causal EMA count smoothing (`--count-smooth ema`) |
 | `render_dashboard_video.py` | Multi-panel dashboard (3 views + bird's-eye density + 2 m zones with fractional obstacle-area sub-cells) as PNG/GIF |
 | `scratch/eval_fusion_first.py` | Zero-leakage 300/200 evaluation of Fusion-First cluster acceptance (Rule-A & logistic classifier; supports `--model`) |
 | `scratch/eval_ray_triangulation.py` | Projection-plane height ablation (`1.55-1.70 m`) and 3D ray-based MAP `(x, y, z)` triangulation with Indian adult height prior |
@@ -141,7 +141,7 @@ python scratch/compute_density_mae.py
 
 ```bash
 python run_images.py
-python live_heatmap.py
+python live_heatmap.py --model yolo11m_citystreet_ft.pt --cached-only
 python render_dashboard_video.py
 ```
 
@@ -181,16 +181,16 @@ all thresholds and the ground-plane crop selected strictly on non-test frames,
 
 Fine-tuned strictly on the 300 non-test frames (`0636-1034` train, `1036-1234` val; **zero test frames `1236-1634`**) via `colab_finetune_yolo.ipynb`, evaluated on the same 200 held-out test frames with no dataset-specific camera refitting:
 
-| Setting (`yolo11m_citystreet_ft`) | Frames | MAE | NAE | RMSE | Bias | Precision | Recall | F1 | Median loc. error (m) |
-|---|---|---|---|---|---|---|---|---|---|
-| **`Z0 = 1.62 m` + Causal Median (`W = 3`)** | 200 (1236-1634) | **7.19** | **0.086** | **9.40** | **-1.15** | 0.761\* | 0.748\* | 0.755\* | 0.236\* |
-| `Z0 = 1.62 m` + Causal EMA (`alpha = 0.70`) | 200 (1236-1634) | 7.51 | 0.089 | 9.70 | -1.34 | 0.761\* | 0.748\* | 0.755\* | 0.236\* |
-| Flat projection `Z0 = 1.65 m` (Indian/Asian height range, unsmoothed) | 200 (1236-1634) | 8.16 | 0.097 | 10.56 | -1.39 | **0.764** | **0.752** | **0.758** | **0.217** |
-| Flat projection `Z0 = 1.59 m` (Indian mixed-gender mean, unsmoothed) | 200 (1236-1634) | 8.16 | 0.097 | 10.58 | -1.48 | 0.761 | 0.748 | 0.755 | 0.236 |
-| Baseline `Z0 = 1.70 m` (unsmoothed) | 200 (1236-1634) | 8.15 | 0.097 | 10.53 | -1.34 | 0.753 | 0.741 | 0.747 | 0.265 |
-| Euclidean fusion (`B all3 per-camera thr`, `r = 1.0 m`) | 200 (1236-1634) | 8.68 | 0.103 | 10.93 | +1.98 | 0.720 | 0.737 | 0.728 | - |
+| Setting (`yolo11m_citystreet_ft`) | Protocol | Frames | MAE | NAE | RMSE | Bias | Precision | Recall | F1 | Median loc. error (m) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Flat projection `Z0 = 1.65 m`** (Indian/Asian height range) | Per-frame | 200 (1236-1634) | 8.16 | 0.097 | 10.56 | -1.39 | **0.764** | **0.752** | **0.758** | **0.217** |
+| Flat projection `Z0 = 1.59 m` (Indian mixed-gender mean) | Per-frame | 200 (1236-1634) | 8.16 | 0.097 | 10.58 | -1.48 | 0.761 | 0.748 | 0.755 | 0.236 |
+| Baseline `Z0 = 1.70 m` | Per-frame | 200 (1236-1634) | 8.15 | 0.097 | 10.53 | -1.34 | 0.753 | 0.741 | 0.747 | 0.265 |
+| Euclidean fusion (`B all3 per-camera thr`, `r = 1.0 m`) | Per-frame | 200 (1236-1634) | 8.68 | 0.103 | 10.93 | +1.98 | 0.720 | 0.737 | 0.728 | - |
+| **`Z0 = 1.62 m` + Causal EMA (`alpha = 0.70`, val-selected)** | Video stream | 200 (1236-1634) | **7.51** | **0.089** | **9.70** | -1.34 | 0.761\* | 0.748\* | 0.755\* | 0.236\* |
+| `Z0 = 1.62 m` + Causal Median (`W = 3`) | Video stream | 200 (1236-1634) | **7.19** | **0.086** | **9.40** | **-1.15** | 0.761\* | 0.748\* | 0.755\* | 0.236\* |
 
-*\*Per-frame localisation metrics (`Precision / Recall / F1 / Median loc. error`) are from the underlying per-frame detections at `Z0 = 1.59-1.62 m`; causal temporal smoothing operates on the per-frame count stream with zero future lookahead (`95%` bootstrap CI on test MAE for Causal Median `W = 3`: `[6.45, 7.91]`, a `-10.8%` MAE reduction vs `yolo11x` Fusion-First `8.05` and `-12.1%` vs unsmoothed `8.18`).*
+*\*Per-frame localisation metrics (`Precision / Recall / F1 / Median loc. error`) are from the underlying per-frame detections at `Z0 = 1.59-1.62 m`; causal temporal smoothing operates strictly on the scalar count stream with zero future lookahead (`Causal EMA alpha = 0.70` is the strictly `val`-selected video-stream smoother, improving all three splits: Train `10.98 -> 10.69`, Val `12.49 -> 12.44`, Test `8.18 -> 7.51`; `Causal Median W = 3` reaches `7.19` `[6.45, 7.91]` on Test).*
 
 ---
 
@@ -215,9 +215,8 @@ Fine-tuned strictly on the 300 non-test frames (`0636-1034` train, `1036-1234` v
 
 ## Roadmap
 
-1. Wire the 3-frame causal median smoother into `live_heatmap.py` and `render_dashboard_video.py`.
-2. Fine-tune a head-box detector (or `yolo11x`) strictly on the 300 non-test frames for higher dense-crowd recall.
-3. Evaluate on a second calibrated multi-view dataset (e.g., Wildtrack or MultiviewX) and real Indian venue CCTV streams.
+1. Fine-tune a head-box detector (or `yolo11x`) strictly on the 300 non-test frames for higher dense-crowd recall.
+2. Evaluate on a second calibrated multi-view dataset (e.g., Wildtrack or MultiviewX) and real Indian venue CCTV streams.
 
 ## Acknowledgements and citation
 

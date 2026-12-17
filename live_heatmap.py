@@ -15,6 +15,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evaluate_yolo as ev
+import geometry_cov as gc
 from crowd3d.crowd3d_all import (VIEW_TO_CAMERA_DIR, CityStreetData, GroundGrid, PersonDetector, YoloConfig,
                                  ground_density)
 
@@ -22,7 +23,7 @@ TILE_W, TILE_H, PANEL_W, GROUND_ZOOM = 560, 315, 360, 4
 REL_BGR = np.array([(160, 237, 255), (76, 178, 254), (60, 141, 253), (28, 26, 227), (38, 0, 128)], np.uint8)
 REL_EDGES = [0.5, 0.75, 0.9, 0.97]
 REL_NAMES = ["lowest 50% of occupied area", "next 25%", "next 15%", "next 7%", "hottest 3%"]
-POINT_MODES = {"head": ("top", ev.HEAD_H), "mid": ("mid", 0.85), "feet": ("bottom", 0.0)}
+POINT_MODES = {"head": ("top", ev.HEAD_H), "mid": ("mid", ev.HEAD_H / 2.0), "feet": ("bottom", 0.0)}
 
 
 def colorize(d, mode, valid, abs_max, ref):
@@ -108,7 +109,9 @@ class Live:
         self.index = {v: self._pixel_index(ds.cameras[v]) for v in self.views}
         self.scale = {v: 1.0 for v in self.views}
         self.maps = {}
+        self.fused_map = None
         self.mode = args.mode if args.mode != "auto" else "absolute"
+        self.raw_history = []
         self.history = []
 
     def _pixel_index(self, cam, stride=8):
@@ -137,6 +140,34 @@ class Live:
             p = sum(len(self.points(v, *dets[(f, v)])) for f in tune)
             self.scale[v] = g / p if g and p else 1.0
 
+    def _fuse_points_cov(self, dets):
+        a = self.args
+        per_view = {}
+        for v in self.views:
+            b, s = dets[v]
+            keep = s >= a.conf
+            if not np.any(keep):
+                continue
+            xy, Sig, val = gc.ground_covariance(self.ds.cameras[v], b[keep], Z0=self.z, sigma_cal=0.20)
+            per_view[v] = (xy, Sig, s[keep], val)
+        if not per_view:
+            return np.zeros((0, 2), dtype=float)
+        fxy, nv, msc, details = gc.fuse_views_covariance(per_view, return_details=True)
+        single_thr = {"view1": a.v1_conf, "view2": None, "view3": None}
+        fxy, _, _, _ = gc.filter_fused_clusters(fxy, nv, msc, details, single_thr=single_thr)
+        return fxy[ev.in_region(fxy, self.reg)] if len(fxy) else np.zeros((0, 2), dtype=float)
+
+    def _smooth_count(self, raw_count: float) -> float:
+        self.raw_history.append(raw_count)
+        mode = getattr(self.args, "count_smooth", "ema")
+        if mode == "ema":
+            if not self.history:
+                return raw_count
+            return 0.70 * raw_count + 0.30 * self.history[-1]
+        if mode == "median":
+            return float(np.median(self.raw_history[-3:]))
+        return raw_count
+
     def step(self, fid, imgs, dets, elapsed, idx=0, total=0, buf=0):
         a = self.args
         for v in self.views:
@@ -144,11 +175,22 @@ class Live:
             new = self.scale[v] * ground_density(self.points(v, b, s), self.grid, a.sigma)
             old = self.maps.get(v)
             self.maps[v] = new if old is None or a.smooth <= 0 else (1 - a.smooth) * new + a.smooth * old
-        fused = sum(self.maps.values()) / len(self.views)
+        if getattr(a, "fusion", "cov") == "cov":
+            fused_xy = self._fuse_points_cov(dets)
+            fused_new = ground_density(fused_xy, self.grid, a.sigma)
+            self.fused_map = (
+                fused_new if self.fused_map is None or a.smooth <= 0
+                else (1 - a.smooth) * fused_new + a.smooth * self.fused_map
+            )
+            fused = self.fused_map
+            raw_count = float(len(fused_xy))
+        else:
+            fused = sum(self.maps.values()) / len(self.views)
+            raw_count = float((fused * self.mask).sum() * self.cell2)
         occ = self.mask & (fused >= ev.OCCUPIED)
         vals = fused[occ]
         p90 = float(np.percentile(vals, 90)) if vals.size else 0.0
-        count = float((fused * self.mask).sum() * self.cell2)
+        count = self._smooth_count(raw_count)
         peak = float((fused * self.mask).max())
         if a.mode == "auto":
             if self.mode == "absolute" and p90 >= 0.72:
@@ -532,7 +574,10 @@ def main():
     ap.add_argument("--cached-only", action="store_true", help="only play frames whose detections are already cached in eval_cache")
     ap.add_argument("--loop", action="store_true", help="start again when the frames run out")
     ap.add_argument("--conf", type=float, default=0.10)
-    ap.add_argument("--point", choices=list(POINT_MODES), default="mid")
+    ap.add_argument("--v1-conf", type=float, default=0.15, help="view1 singleton confidence threshold for covariance fusion")
+    ap.add_argument("--fusion", choices=["cov", "avg"], default="cov", help="cov = covariance point-fusion (undiluted), avg = legacy 1/3 map average")
+    ap.add_argument("--count-smooth", choices=["none", "ema", "median"], default="ema", help="causal temporal count smoothing (ema alpha=0.70, median W=3)")
+    ap.add_argument("--point", choices=list(POINT_MODES), default="head")
     ap.add_argument("--sigma", type=float, default=1.0)
     ap.add_argument("--smooth", type=float, default=0.5, help="0 = no temporal smoothing, 0.9 = very slow fade")
     ap.add_argument("--mode", choices=["auto", "absolute", "relative"], default="auto")
