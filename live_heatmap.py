@@ -154,7 +154,9 @@ class Live:
             return np.zeros((0, 2), dtype=float)
         fxy, nv, msc, details = gc.fuse_views_covariance(per_view, return_details=True)
         single_thr = {"view1": a.v1_conf, "view2": None, "view3": None}
-        fxy, _, _, _ = gc.filter_fused_clusters(fxy, nv, msc, details, single_thr=single_thr)
+        fxy, _, _, _ = gc.filter_fused_clusters(
+            fxy, nv, msc, details, single_thr=single_thr, multi_thr=getattr(a, "multi_thr", 0.0)
+        )
         return fxy[ev.in_region(fxy, self.reg)] if len(fxy) else np.zeros((0, 2), dtype=float)
 
     def _smooth_count(self, raw_count: float) -> float:
@@ -250,10 +252,12 @@ class Live:
         panel = np.full((height, PANEL_W, 3), 35, np.uint8)
         y = 30
         prog = f"  ({st['idx']}/{st['total']})" if st["total"] else ""
+        cs_mode = getattr(a, "count_smooth", "none")
+        cs_tag = f" ({cs_mode})" if cs_mode != "none" else ""
         for s, sc, col in ((f"frame {fid}{prog}", 0.7, (255, 255, 255)),
                            (f"detection {st['sec']:.1f} s/frame" + (f", {st['buf']} frames buffered" if getattr(a, "prefetch", 0) > 0 else ""), 0.5, (180, 180, 180)),
                            (f"scale: {mode}" + (" (auto)" if a.mode == "auto" else ""), 0.6, (80, 220, 255)),
-                           (f"people (fused): {st['count']:.0f}", 0.7, (255, 255, 255)),
+                           (f"people (fused{cs_tag}): {st['count']:.0f}", 0.65, (255, 255, 255)),
                            (f"ground truth: {st['gt']}" if st["gt"] else "ground truth: n/a", 0.55, (180, 180, 180)),
                            (f"busiest 10%: {st['p90']:.2f} /m2  level {ev.los_letter(st['p90'])}", 0.55, (255, 255, 255)),
                            (f"peak: {st['peak']:.2f} /m2", 0.55, (255, 255, 255))):
@@ -573,8 +577,9 @@ def main():
     ap.add_argument("--precompute", action="store_true", help="detect all selected frames first (with progress and time left), then play")
     ap.add_argument("--cached-only", action="store_true", help="only play frames whose detections are already cached in eval_cache")
     ap.add_argument("--loop", action="store_true", help="start again when the frames run out")
-    ap.add_argument("--conf", type=float, default=0.10)
-    ap.add_argument("--v1-conf", type=float, default=0.15, help="view1 singleton confidence threshold for covariance fusion")
+    ap.add_argument("--conf", type=float, default=None, help="pre-fusion confidence threshold (default: 0.30 for fine-tuned *_ft models, 0.10 otherwise)")
+    ap.add_argument("--v1-conf", type=float, default=None, help="view1 singleton confidence threshold (default: 0.30 for *_ft models, 0.15 otherwise)")
+    ap.add_argument("--multi-thr", type=float, default=0.0, help="minimum mean score for 2-view fused clusters")
     ap.add_argument("--fusion", choices=["cov", "avg"], default="cov", help="cov = covariance point-fusion (undiluted), avg = legacy 1/3 map average")
     ap.add_argument("--count-smooth", choices=["none", "ema", "median"], default="ema", help="causal temporal count smoothing (ema alpha=0.70, median W=3)")
     ap.add_argument("--point", choices=list(POINT_MODES), default="head")
@@ -594,12 +599,17 @@ def main():
     ap.add_argument("--no-originals", action="store_true", help="hide the column of original camera frames")
     ap.add_argument("--max-frames", type=int, default=0)
     args = ap.parse_args()
+    is_ft = bool(args.model and "_ft" in os.path.basename(args.model).lower())
+    if args.conf is None:
+        args.conf = 0.30 if is_ft else 0.10
+    if args.v1_conf is None:
+        args.v1_conf = 0.30 if is_ft else 0.15
 
     ds = CityStreetData(args.data_root)
     ds.cameras = {v: replace(c, dist_model=args.dist_model) for v, c in ds.cameras.items()}
     cfg, get_dets, cached = build_detector(args, ds)
     calib = None
-    if not args.no_calibrate and len(ds.gt()):
+    if args.fusion == "avg" and not args.no_calibrate and len(ds.gt()):
         ns = types.SimpleNamespace(tune_frames="", n_tune=4, test_frames="", n_test=8)
         tune, _, _ = ev.pick_frames(ds, ns)
         if tune:

@@ -79,6 +79,7 @@ Thumbs.db
 # Generated visualizations
 # ==============================
 *.png
+!docs/*.png
 *.jpg
 *.jpeg
 *.gif

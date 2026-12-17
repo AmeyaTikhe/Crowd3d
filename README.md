@@ -13,6 +13,9 @@ this is "training-free on CityStreet", not "non-deep-learning".)
 
 > **Status:** research prototype. See [Limitations](#limitations) before quoting any numbers.
 
+![Live multi-camera covariance-fused crowd density dashboard on CityStreet frame 1320](docs/live_dashboard_snapshot.png)
+*Live dashboard (`live_heatmap.py --model yolo11m_citystreet_ft.pt --cached-only --show-gt`, frame `1320`, `Z0 = 1.62 m`): dense crosswalk waiting clusters (`peak 1.55 /m²`, red/orange) contrast clearly against the empty intersection centre, with white ground-truth markers aligned to the covariance-fused ground-plane hotspots (`people (fused (ema)): 110` vs `ground truth: 103`, `busiest 10%: 0.59 /m²`, Fruin LOS `C`).*
+
 ---
 
 ## Pipeline
