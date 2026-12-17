@@ -76,7 +76,7 @@ Main dependencies: `ultralytics`, `torch`, `opencv-python`, `numpy`, `scipy`, `h
 
 ### Data
 
-CityStreet is not redistributed here. Arrange the dataset as:
+CityStreet (Zhang & Chan, CVPR 2019) is not redistributed here; detection uses [Ultralytics YOLO](https://github.com/ultralytics/ultralytics). Arrange the dataset as:
 
 ```
 CityStreet/
@@ -160,9 +160,3 @@ python render_dashboard_video.py
 
 1. Fine-tune a tight head-box detector (or `yolo11x`) strictly on the 300 non-test frames for higher dense-crowd recall.
 2. Evaluate on a second calibrated multi-view dataset (e.g., Wildtrack or MultiviewX) and real Indian venue CCTV streams.
-
-## Acknowledgements and citation
-
-Dataset and protocol: Q. Zhang and A. B. Chan, *Wide-Area Crowd Counting via Ground-Plane
-Density Maps and Multi-View Fusion CNNs*, CVPR 2019. Detection uses
-[Ultralytics YOLO](https://github.com/ultralytics/ultralytics).
