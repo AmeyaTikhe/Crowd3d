@@ -208,6 +208,60 @@ class Live:
     def ref_of(self, d):
         return np.sort(d[self.mask & (d >= ev.OCCUPIED)])
 
+    def _draw_cameras(self, ground):
+        """Draw approximate camera positions and viewing directions on the ground-plane map."""
+        g = self.grid
+        H, W = ground.shape[:2]
+        cam_colors = {
+            "view1": (255, 220, 80),   # cyan-sky (BGR)
+            "view2": (100, 255, 160),  # mint green
+            "view3": (255, 140, 230),  # light magenta
+        }
+        margin_x, top_m, bot_m = 22, 46, 30
+        for v in self.views:
+            cam = self.ds.cameras[v]
+            C = (-cam.R.T @ cam.t) / 1000.0
+            fwd = cam.R.T @ np.array([0.0, 0.0, 1.0])
+            fxy = fwd[:2]
+            fnorm = float(np.linalg.norm(fxy))
+            if fnorm < 1e-6:
+                continue
+            u = fxy / fnorm
+            raw_px = (C[0] - g.x_min) / g.cell * GROUND_ZOOM
+            raw_py = (C[1] - g.y_min) / g.cell * GROUND_ZOOM
+            off_map = not (margin_x <= raw_px <= W - margin_x and top_m <= raw_py <= H - bot_m)
+            px = int(np.clip(raw_px, margin_x, W - margin_x))
+            py = int(np.clip(raw_py, top_m, H - bot_m))
+            col = cam_colors.get(v, (235, 235, 235))
+
+            # Translucent FOV cone (32 deg half-angle, 55 px reach)
+            fov_len = 58.0
+            ang = np.arctan2(u[1], u[0])
+            da = np.deg2rad(28.0)
+            p_l = (int(px + fov_len * np.cos(ang - da)), int(py + fov_len * np.sin(ang - da)))
+            p_r = (int(px + fov_len * np.cos(ang + da)), int(py + fov_len * np.sin(ang + da)))
+            overlay = ground.copy()
+            cv2.fillConvexPoly(overlay, np.array([(px, py), p_l, p_r], np.int32), col, cv2.LINE_AA)
+            cv2.addWeighted(overlay, 0.16, ground, 0.84, 0, ground)
+            cv2.line(ground, (px, py), p_l, col, 1, cv2.LINE_AA)
+            cv2.line(ground, (px, py), p_r, col, 1, cv2.LINE_AA)
+
+            # Viewing-direction arrow + camera marker
+            tip = (int(px + 34 * u[0]), int(py + 34 * u[1]))
+            cv2.arrowedLine(ground, (px, py), tip, col, 2, cv2.LINE_AA, tipLength=0.32)
+            cv2.circle(ground, (px, py), 6, (20, 20, 20), -1, cv2.LINE_AA)
+            cv2.circle(ground, (px, py), 6, col, 2, cv2.LINE_AA)
+
+            # Readable label placed away from borders
+            lbl = f"{v}" + (" (edge)" if off_map else "")
+            (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+            lx = px + 10 if px < W - tw - 24 else px - tw - 10
+            ly = py - 10 if py > top_m + 14 else py + th + 12
+            lx = int(np.clip(lx, 6, W - tw - 6))
+            ly = int(np.clip(ly, th + 28, H - 22))
+            cv2.rectangle(ground, (lx - 3, ly - th - 3), (lx + tw + 3, ly + 3), (20, 20, 20), -1)
+            text(ground, lbl, (lx, ly), 0.45, col, 1)
+
     def render(self, fid, imgs, fused, st):
         a, mode = self.args, self.mode
         tiles, originals = [], []
@@ -245,6 +299,7 @@ class Live:
         if a.show_gt and len(self.ds.gt()):
             for X, Y in self.ds.gt_points(fid)[:, :2]:
                 cv2.circle(ground, (int((X - g.x_min) / g.cell * GROUND_ZOOM), int((Y - g.y_min) / g.cell * GROUND_ZOOM)), 3, (255, 255, 255), -1)
+        self._draw_cameras(ground)
         text(ground, f"fused ground-plane heatmap ({mode} scale)", (8, 22), 0.6, (255, 255, 255), 2)
         pad = max(0, height - ground.shape[0])
         mid = np.vstack([ground, np.full((pad, ground.shape[1], 3), 27, np.uint8)]) if pad else ground[:height]
